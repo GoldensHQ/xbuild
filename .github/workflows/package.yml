@@ -1,0 +1,116 @@
+name: Package
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  linux-appimage:
+    name: Linux AppImage
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Swift
+        uses: swift-actions/setup-swift@v2
+        with:
+          swift-version: '6.0'
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          # Swift on Linux needs these to build Foundation; the crypto stack
+          # needs pkg-config and OpenSSL headers.
+          sudo apt-get install -y --no-install-recommends \
+            cmake pkg-config clang libssl-dev \
+            libcurl4-openssl-dev libxml2-dev libsqlite3-dev libicu-dev
+
+      - name: Build
+        run: ./scripts/build.sh
+
+      - name: Package AppImage
+        run: |
+          set -euo pipefail
+          version="$(git describe --tags --always)"
+          arch="$(uname -m)"
+          appdir="$PWD/dist/xbuild.AppDir"
+          mkdir -p "$appdir/usr/bin" \
+                   "$appdir/usr/share/applications" \
+                   "$appdir/usr/share/icons/hicolor/256x256/apps"
+          install -m 755 swift/.build/release/xbuild "$appdir/usr/bin/xbuild"
+          install -m 755 packaging/AppRun "$appdir/AppRun"
+          install -m 644 packaging/xbuild.desktop "$appdir/xbuild.desktop"
+          install -m 644 packaging/xbuild.desktop "$appdir/usr/share/applications/xbuild.desktop"
+          install -m 644 packaging/xbuild.png "$appdir/xbuild.png"
+          install -m 644 packaging/xbuild.png "$appdir/.DirIcon"
+          install -m 644 packaging/xbuild.png \
+                   "$appdir/usr/share/icons/hicolor/256x256/apps/xbuild.png"
+          curl -fsSL -o dist/appimagetool \
+            "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${arch}.AppImage"
+          chmod +x dist/appimagetool
+          # Hosted runners have no FUSE, so let appimagetool extract itself.
+          ARCH="$arch" APPIMAGE_EXTRACT_AND_RUN=1 \
+            ./dist/appimagetool "$appdir" "dist/xbuild-${version}-${arch}.AppImage"
+
+      - name: Upload AppImage
+        uses: actions/upload-artifact@v4
+        with:
+          name: xbuild-linux-appimage
+          path: dist/*.AppImage
+          if-no-files-found: error
+
+  macos-dmg:
+    name: macOS DMG (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner:
+          - macos-latest
+          - macos-26-intel
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build
+        run: ./scripts/build.sh
+
+      - name: Package DMG
+        run: |
+          set -euo pipefail
+          version="$(git describe --tags --always)"
+          arch="$(uname -m)"
+          stage="dist/xbuild-${version}"
+          mkdir -p "$stage/bin"
+          install -m 755 swift/.build/release/xbuild "$stage/bin/xbuild"
+          install -m 644 README.md LICENSE NOTICE "$stage/"
+          hdiutil create \
+            -volname "xbuild ${version}" \
+            -srcfolder "$stage" \
+            -ov -format UDZO \
+            "dist/xbuild-${version}-macos-${arch}.dmg"
+
+      - name: Upload DMG
+        uses: actions/upload-artifact@v4
+        with:
+          name: xbuild-macos-dmg-${{ matrix.runner }}
+          path: dist/*.dmg
+          if-no-files-found: error

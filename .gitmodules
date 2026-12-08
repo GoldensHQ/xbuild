@@ -1,0 +1,3 @@
+[submodule "vendor/simpleidevice"]
+	path = vendor/simpleidevice
+	url = https://github.com/GoldensHQ/simpleidevice.git

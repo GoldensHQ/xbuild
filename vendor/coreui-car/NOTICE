@@ -1,0 +1,10 @@
+coreui-car
+==========
+
+Source: https://github.com/GoldensHQ/coreui-car
+Commit: main (snapshot 2026-12-07)
+License: GPL-3.0-or-later (see LICENSE)
+
+Vendored unmodified under `coreui_car/`. xbuild uses its writer through
+`scripts/compile_xcassets.py` to produce AppIcon `Assets.car` files on hosts
+without Xcode's actool.

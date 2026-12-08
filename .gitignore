@@ -1,0 +1,11 @@
+/build
+/swift/.build
+/rust/target
+
+/artifacts
+/.tmp
+/.build
+"
+.DS_Store
+/hello-objc/
+/dist

@@ -1,0 +1,22 @@
+[package]
+name = "xbuild-security"
+version = "0.1.0"
+edition = "2021"
+description = "Secret storage, constant-time primitives and device install for XBuild"
+license = "GPL-3.0-or-later"
+
+[lib]
+name = "xbuild_security"
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+apple-codesign = { version = "0.29", default-features = false }
+cryptographic-message-syntax = "0.27"
+plist = "1"
+
+# Linux keychain: org.freedesktop.secrets (GNOME Keyring, KWallet, KeePassXC).
+[target.'cfg(target_os = "linux")'.dependencies]
+secret-service = { version = "6", default-features = false, features = ["crypto-rust", "rt-default"] }
+
+[profile.release]
+panic = "abort"
