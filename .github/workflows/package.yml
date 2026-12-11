@@ -57,6 +57,31 @@ jobs:
           install -m 644 packaging/xbuild.png "$appdir/.DirIcon"
           install -m 644 packaging/xbuild.png \
                    "$appdir/usr/share/icons/hicolor/256x256/apps/xbuild.png"
+          # Swift links its runtime and Foundation libraries dynamically, and
+          # those are absent on machines without a Swift toolchain. Bundle the
+          # full shared-library closure (excluding glibc's core libraries), so
+          # the AppImage runs on a stock Linux distribution.
+          files=("$appdir/usr/bin/xbuild")
+          while :; do
+            new=()
+            while read -r dep; do
+              case "$(basename "$dep")" in
+                linux-vdso.so.1|libc.so.6|libm.so.6|libpthread.so.0|libdl.so.2|librt.so.1|libgcc_s.so.1|ld-linux-x86-64.so.2)
+                  continue ;;
+              esac
+              dest="$appdir/usr/lib/$(basename "$dep")"
+              if [ ! -e "$dest" ]; then
+                cp -L "$dep" "$dest"
+                new+=("$dest")
+              fi
+            done < <(ldd "${files[@]}" | awk '/=> \// {print $3} /^[[:space:]]+\// {print $1}' | sort -u)
+            [ "${#new[@]}" -eq 0 ] && break
+            files+=("${new[@]}")
+          done
+          # Release binaries carry DWARF debug info that is useless in a
+          # shipped image.
+          find "$appdir/usr/bin" "$appdir/usr/lib" -type f \
+            \( -name 'xbuild' -o -name '*.so*' \) -exec strip --strip-debug {} +
           curl -fsSL -o dist/appimagetool \
             "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${arch}.AppImage"
           chmod +x dist/appimagetool

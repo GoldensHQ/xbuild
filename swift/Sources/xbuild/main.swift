@@ -1,12 +1,18 @@
 import CXBuild
-import Foundation
 #if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
 #endif
 
 func string(_ pointer: UnsafePointer<CChar>?) -> String {
     guard let pointer else { return "" }
     return String(cString: pointer)
+}
+
+func environmentValue(_ name: String) -> String? {
+    guard let value = getenv(name) else { return nil }
+    return String(cString: value)
 }
 
 func printJSON(_ pointer: UnsafeMutablePointer<CChar>?) {
@@ -61,7 +67,7 @@ func optionValue(_ args: [String], _ name: String) -> String? {
 func sign(appPath: String, args: [String]) -> Int32 {
     guard let p12 = optionValue(args, "--p12") else { print("missing --p12"); return 1 }
     var password = optionValue(args, "--password")
-        ?? ProcessInfo.processInfo.environment["XBUILD_P12_PASSWORD"]
+        ?? environmentValue("XBUILD_P12_PASSWORD")
         ?? ""
     if password.isEmpty {
         guard isatty(STDIN_FILENO) != 0 else {
