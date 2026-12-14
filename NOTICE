@@ -16,5 +16,9 @@ Third-party components
   Vendored under app/vendor/coreui-car; its license is kept at
   app/vendor/coreui-car/LICENSE.
 
+- simpleidevice (https://github.com/GoldensHQ/simpleidevice): LGPL-2.1-or-later.
+  Vendored as a submodule under vendor/simpleidevice; its licenses are kept at
+  vendor/simpleidevice/COPYING.LESSER and vendor/simpleidevice/COPYING.
+
 The MIT-licensed xtool code remains available under MIT; the combined xbuild
 work as a whole is distributed under GPL-3.0-or-later.

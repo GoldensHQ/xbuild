@@ -38,11 +38,13 @@ func usage() {
       inspect <path>                  Inspect an .xcodeproj, SwiftPM or Cargo project
       build <path> [--release]        Build a project
       devices                         List connected iOS devices
-      sign <app> --p12 <file> [--profile <file>] [--password <pw>]
-                                    Sign an .app bundle (password also read
-                                    from XBUILD_P12_PASSWORD or the prompt)
-      install <app> --udid <id> [--p12 <file> --profile <file>]
-                                    Sign (when --p12 is given) and install an
+      sign <app> --p12 <file> --profile <file> [--password <pw>]
+                                    Sign an .app/.ipa with simpleidevice/zsign
+                                    (password also read from XBUILD_P12_PASSWORD
+                                    or the prompt)
+      sign <app> --adhoc             Ad-hoc sign without an identity
+      install <app> --udid <id> [--p12 <file> --profile <file> | --adhoc]
+                                    Sign (when requested) and install an
                                     .ipa/.app on a device
       secret set <service> <account>  Store a secret (reads stdin when omitted)
       secret get <service> <account>  Load a secret
@@ -65,26 +67,33 @@ func optionValue(_ args: [String], _ name: String) -> String? {
 }
 
 func sign(appPath: String, args: [String]) -> Int32 {
-    guard let p12 = optionValue(args, "--p12") else { print("missing --p12"); return 1 }
+    let adhoc = args.contains("--adhoc")
+    let p12 = optionValue(args, "--p12")
+    let profile = optionValue(args, "--profile")
+    var error = [CChar](repeating: 0, count: 1024)
+
+    if adhoc {
+        let status = xbuild_app_sign(appPath, nil, nil, nil, &error, error.count)
+        if status != 0 {
+            print("sign failed: \(string(error.withUnsafeBufferPointer { $0.baseAddress }))")
+            return status
+        }
+        print("ad-hoc signed \(appPath)")
+        return 0
+    }
+
+    guard let p12 else { print("missing --p12 (or pass --adhoc)"); return 1 }
+    guard let profile else { print("missing --profile (or pass --adhoc)"); return 1 }
+
     var password = optionValue(args, "--password")
         ?? environmentValue("XBUILD_P12_PASSWORD")
         ?? ""
-    if password.isEmpty {
-        guard isatty(STDIN_FILENO) != 0 else {
-            print("missing --password (or set XBUILD_P12_PASSWORD)")
-            return 1
-        }
+    if password.isEmpty && isatty(STDIN_FILENO) != 0 {
         print("P12 password: ", terminator: "")
         password = readLine() ?? ""
     }
-    let profile = optionValue(args, "--profile")
-    var error = [CChar](repeating: 0, count: 1024)
-    let status: Int32
-    if let profile {
-        status = xbuild_app_sign(appPath, p12, password, profile, &error, error.count)
-    } else {
-        status = xbuild_app_sign(appPath, p12, password, nil, &error, error.count)
-    }
+
+    let status = xbuild_app_sign(appPath, p12, password, profile, &error, error.count)
     if status != 0 {
         print("sign failed: \(string(error.withUnsafeBufferPointer { $0.baseAddress }))")
         return status
@@ -214,7 +223,7 @@ func run() -> Int32 {
         args.removeFirst()
         func option(_ name: String) -> String? { optionValue(args, name) }
         guard let udid = option("--udid") else { print("missing --udid"); return 1 }
-        if args.contains("--p12") {
+        if args.contains("--p12") || args.contains("--adhoc") {
             let signStatus = sign(appPath: appPath, args: args)
             if signStatus != 0 { return signStatus }
         }

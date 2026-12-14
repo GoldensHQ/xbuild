@@ -6,9 +6,12 @@ A cross-platform Xcode alternative.
 
 ### 1. Install and see the help
 
-**From source (Linux and macOS).** You need CMake 3.20+, a C++17 compiler, Rust
-and Swift 6. The build also needs `swiftc`/`clang` on `PATH` at *run* time,
-since the native builder compiles with the command-line toolchain:
+**From source (Linux and macOS).** You need CMake 3.20+, a C++17 compiler and
+Swift 6. The build also needs `swiftc`/`clang` on `PATH` at *run* time,
+since the native builder compiles with the command-line toolchain. Device
+features (listing, install, signing, secrets) are loaded at run time from
+[simpleidevice](https://github.com/GoldensHQ/simpleidevice); no Rust toolchain
+or build-time dependency on it is required.
 
 ```bash
 ./scripts/build.sh
@@ -126,6 +129,11 @@ xbuild sign MyApp.app --p12 identity.p12 --profile profile.mobileprovision
 xbuild install MyApp.app --udid <device-udid>
 ```
 
+Signing uses simpleidevice's zsign engine. Identity signing needs both a
+PKCS#12 file and a provisioning profile (zsign takes the team ID and
+entitlements from the profile); use `xbuild sign MyApp.app --adhoc` for an
+ad-hoc signature without an identity.
+
 ## Commands
 
 ```bash
@@ -138,6 +146,7 @@ xbuild inspect path/to/package        # SwiftPM or Cargo
 xbuild build path/to/package --release
 xbuild devices
 xbuild sign App.app --p12 identity.p12 --profile profile.mobileprovision
+xbuild sign App.app --adhoc              # ad-hoc signature, no identity
 xbuild install App.app --udid <device>   # or a signed .ipa
 xbuild install App.app --udid <device> --p12 identity.p12 --profile profile.mobileprovision
 xbuild secret set com.example.xbuild token   # reads stdin when omitted
@@ -223,15 +232,20 @@ iPhoneOS SDK). Passing an existing `.sdk` directory links it into the folder
 instead of copying it. The native builder uses that recorded SDK when
 `--sdk` and `XBUILD_SDK` are not set, so an extracted SDK is all a build needs.
 
-Secret storage uses the macOS keychain on macOS, the
-[freedesktop.org Secret Service](https://specifications.freedesktop.org/secret-service-spec/)
-(`org.freedesktop.secrets`: GNOME Keyring, KWallet, KeePassXC) on Linux, and a
-`0600` file where no session bus is available. `xbuild doctor` reports the
-active backend.
+Secret storage uses simpleidevice's system keyring: the macOS Keychain,
+[libsecret](https://wiki.gnome.org/Projects/Libsecret) (GNOME Keyring, KWallet,
+KeePassXC) on Linux, and Credential Manager on Windows. `xbuild doctor`
+reports the active backend; when simpleidevice has no keyring backend in its
+build, the secret commands fail with a diagnostic.
+
+Device services are loaded at run time from `libimobiledevice-1.0` built by
+simpleidevice. Override the lookup with `XBUILD_DEVICE_LIB` pointing at the
+library; xbuild also checks the usual Homebrew/MacPorts locations and
+`~/simpleidevice/build/src/.libs`.
 
 ## Build
 
-Requires CMake 3.20+, a C++17 compiler, Rust (cargo), and Swift 6.
+Requires CMake 3.20+, a C++17 compiler and Swift 6.
 
 ```bash
 ./scripts/build.sh
@@ -240,7 +254,6 @@ Requires CMake 3.20+, a C++17 compiler, Rust (cargo), and Swift 6.
 Outputs:
 
 - `build/lib/libxbuild_core.a`
-- `build/lib/libxbuild_security.a`
 - `build/lib/libxbuild_apple.a`
 - `swift/.build/release/xbuild`
 
@@ -249,6 +262,8 @@ Outputs:
 xbuild is licensed under the GNU General Public License, version 3 or later
 (`GPL-3.0-or-later`). See `LICENSE`.
 - `vendor/coreui-car` is GPL-3.0-or-later (`vendor/coreui-car/LICENSE`).
+- `vendor/simpleidevice` is LGPL-2.1-or-later (`vendor/simpleidevice/COPYING.LESSER`).
 
 ## Credits
 - xtool for reference code
+- simpleidevice for device services, signing and the system keyring

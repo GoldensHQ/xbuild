@@ -1,6 +1,5 @@
 /build
 /swift/.build
-/rust/target
 
 /artifacts
 /.tmp

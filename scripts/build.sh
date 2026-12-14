@@ -7,7 +7,7 @@ cmake --build "$ROOT/build" --parallel
 
 cd "$ROOT/swift"
 # Static backend archives are linked by SwiftPM but are not tracked as inputs;
-# remove the linked binary so a changed C++/Rust/ObjC library always relinks.
+# remove the linked binary so a changed C++/ObjC library always relinks.
 rm -f "$ROOT/swift/.build/release/xbuild"
 swift build -c release
 

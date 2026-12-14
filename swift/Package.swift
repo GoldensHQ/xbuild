@@ -10,7 +10,6 @@ var linkerSettings: [LinkerSetting] = [
     .unsafeFlags([
         "-L", libDir,
         "-lxbuild_core",
-        "-lxbuild_security",
         "-lxbuild_apple",
     ])
 ]
