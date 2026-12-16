@@ -314,6 +314,25 @@ std::string settings_file_path() {
   return (fs::temp_directory_path() / "xbuild-settings.json").string();
 }
 
+std::string settings_signing_dir() {
+  std::string override_dir = env("XBUILD_SIGNING_DIR");
+  if (!override_dir.empty()) return override_dir;
+#if defined(__APPLE__)
+  std::string appleHome = home_dir();
+  if (!appleHome.empty()) {
+    return (fs::path(appleHome) / "Library/Application Support/xbuild/signing").string();
+  }
+#elif defined(_WIN32)
+  std::string local = env("LOCALAPPDATA");
+  if (!local.empty()) return (fs::path(local) / "xbuild/signing").string();
+#endif
+  std::string xdg = env("XDG_DATA_HOME");
+  if (!xdg.empty()) return (fs::path(xdg) / "xbuild/signing").string();
+  std::string home = home_dir();
+  if (!home.empty()) return (fs::path(home) / ".local/share/xbuild/signing").string();
+  return (fs::temp_directory_path() / "xbuild-signing").string();
+}
+
 std::string settings_sdk_dir() {
   std::string override_dir = env("XBUILD_SDK_DIR");
   if (!override_dir.empty()) return override_dir;
@@ -363,6 +382,11 @@ extern "C" const char* xbuild_settings_path(void) {
 
 extern "C" const char* xbuild_settings_sdk_dir(void) {
   static std::string dir = xbuild::settings_sdk_dir();
+  return dir.c_str();
+}
+
+extern "C" const char* xbuild_settings_signing_dir(void) {
+  static std::string dir = xbuild::settings_signing_dir();
   return dir.c_str();
 }
 

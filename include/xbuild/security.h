@@ -36,6 +36,13 @@ int xbuild_app_sign(const char* app_path, const char* p12_path,
                     const char* password, const char* provisioning_profile,
                     char* err, size_t errlen);
 
+/// Sign using a separate certificate (PEM) and private key (PEM) instead of a
+/// PKCS#12 bundle. Used by the free-account (Apple ID) flow.
+int xbuild_app_sign_identity(const char *app_path, const char *cert_path,
+                          const char *key_path, const char *password,
+                          const char *provisioning_profile,
+                          const char *bundle_id, char *err, size_t errlen);
+
 #ifdef __cplusplus
 }
 #endif

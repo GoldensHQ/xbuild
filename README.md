@@ -144,6 +144,7 @@ xbuild inspect path/to/Project.xcodeproj
 xbuild inspect path/to/project.yml    # XcodeGen (directory also works)
 xbuild inspect path/to/package        # SwiftPM or Cargo
 xbuild build path/to/package --release
+xbuild run path/to/package --release
 xbuild devices
 xbuild sign App.app --p12 identity.p12 --profile profile.mobileprovision
 xbuild sign App.app --adhoc              # ad-hoc signature, no identity
@@ -158,10 +159,11 @@ xbuild sdk list
 ```
 
 `inspect` reports the project kind, on-disk format (`pbxproj`, Xcode 27.2
-`xcproj`, or XcodeGen `project.yml`), source count, and which languages are
-present. `build` dispatches to SwiftPM, Cargo, an `.xcodeproj`, or an XcodeGen
-`project.yml`. A directory containing `project.yml` (or `project.yaml`) is
-detected as an XcodeGen project by default.
+`xcproj`, XcodeGen `project.yml`, or an Xbuild Project File), source count,
+and which languages are present. `build` dispatches to SwiftPM, Cargo, an
+`.xcodeproj`, an XcodeGen `project.yml`, or an Xbuild Project File. A
+directory containing `project.yml` (or `project.yaml`) is detected as an
+XcodeGen project by default.
 
 For an Xcode project, `xbuild` uses a single path: the native planner (no
 Xcode). `native_build.cpp` parses `project.pbxproj`, merges project/target
@@ -214,6 +216,24 @@ apps and embedded under `PlugIns`; target frameworks are linked and embedded
 under `Frameworks`. Apple platform targets other than iOS and test bundles are
 skipped. XcodeGen features that need Xcode itself (scheme generation, package
 resolution, Interface Builder/non-icon asset compilation) remain unsupported.
+
+## Xbuild Project Files
+
+A project file can also be an Xbuild Project File: a YAML file with a
+top-level `xbuild_version: <n>` key. xbuild detects it in a project
+directory: any `.yml`/`.yaml` file whose root map has the key, or a file
+named `xbuild.yml` / `xbuild.yaml`. The version must be an integer. For
+`xbuild_version` files, `inspect` reports the version in the `xbuild_version`
+field of its JSON.
+
+The rest of an Xbuild Project File uses the same schema as an XcodeGen
+`project.yml` spec (targets, sources, resources, dependencies, settings),
+which is what projects with complex multi-language targets need: targets
+that compile Swift, Objective-C, C and C++ sources, with target,
+framework, sdk and package dependencies.
+
+`xbuild build <path>` finds the Xbuild Project File and builds it with the
+same native planner as an XcodeGen spec.
 
 ## Settings and SDKs
 

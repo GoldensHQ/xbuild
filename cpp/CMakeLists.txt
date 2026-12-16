@@ -5,12 +5,14 @@ add_library(xbuild_core STATIC
   src/string_catalog.cpp
   src/device.cpp
   src/install.cpp
+  src/launch.cpp
   src/security.cpp
   src/simpleidevice_api.cpp
+  src/apple_account.cpp
   src/settings.cpp
 )
 target_include_directories(xbuild_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/../include)
-target_include_directories(xbuild_core PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_include_directories(xbuild_core PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/../vendor/simpleidevice/include)
 target_compile_definitions(xbuild_core PRIVATE
   XBUILD_SCRIPT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../scripts")
 target_compile_features(xbuild_core PUBLIC cxx_std_17)

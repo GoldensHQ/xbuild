@@ -8,3 +8,8 @@
 .DS_Store
 /hello-objc/
 /dist
+
+# Generated local caches
+.zsign_cache/
+__pycache__/
+*.pyc

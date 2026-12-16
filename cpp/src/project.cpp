@@ -1,6 +1,7 @@
 #include "xbuild/core.h"
 
 #include "native_build.h"
+#include "yaml.h"
 
 #include <algorithm>
 #include <cctype>
@@ -8,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <sstream>
 #include <string>
 
@@ -84,6 +86,80 @@ bool write_text(const fs::path& path, const std::string& text) {
   return std::fclose(file) == 0 && written;
 }
 
+bool is_yaml_file(const fs::path& path) {
+  const std::string ext = path.extension().string();
+  return ext == ".yml" || ext == ".yaml";
+}
+
+std::string read_text(const fs::path& path) {
+  std::ifstream in(path, std::ios::binary);
+  if (!in) return std::string();
+  std::ostringstream out;
+  out << in.rdbuf();
+  return out.str();
+}
+
+// Returns true when the YAML file has a top-level `xbuild_version` scalar.
+bool xbuild_version_key(const fs::path& path, std::string& version) {
+  std::string text = read_text(path);
+  xbuild::YamlParser parser(text);
+  xbuild::Yaml root;
+  if (!parser.parse(root) || root.type != xbuild::Yaml::Map) return false;
+  const xbuild::Yaml* value = root.get("xbuild_version");
+  if (!value || value->type != xbuild::Yaml::Scalar) return false;
+  version = value->scalar;
+  return true;
+}
+
+bool valid_xbuild_version(const std::string& version) {
+  if (version.empty()) return false;
+  for (char c : version) {
+    if (!std::isdigit(static_cast<unsigned char>(c))) return false;
+  }
+  return true;
+}
+
+// Finds the Xbuild Project File for a directory or file path: a file named
+// xbuild.yml / xbuild.yaml, or any YAML file whose root map has a
+// top-level `xbuild_version`.
+bool find_xbuild_spec(const fs::path& root, fs::path& out) {
+  std::error_code ec;
+  if (fs::is_directory(root, ec)) {
+    for (const char* name : {"xbuild.yml", "xbuild.yaml"}) {
+      fs::path candidate = root / name;
+      if (fs::is_regular_file(candidate, ec)) {
+        out = candidate;
+        return true;
+      }
+    }
+    for (auto it = fs::directory_iterator(root, ec);
+         !ec && it != fs::directory_iterator(); it.increment(ec)) {
+      const fs::path& path = it->path();
+      if (!fs::is_regular_file(path, ec) || !is_yaml_file(path)) continue;
+      std::string version;
+      if (xbuild_version_key(path, version)) {
+        out = path;
+        return true;
+      }
+    }
+    return false;
+  }
+  if (fs::is_regular_file(root, ec)) {
+    if (root.filename() == "xbuild.yml" || root.filename() == "xbuild.yaml") {
+      out = root;
+      return true;
+    }
+    if (is_yaml_file(root)) {
+      std::string version;
+      if (xbuild_version_key(root, version)) {
+        out = root;
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 std::string detect_format(const fs::path& root, std::string& kind) {
   std::error_code ec;
   if (fs::is_directory(root, ec)) {
@@ -95,10 +171,22 @@ std::string detect_format(const fs::path& root, std::string& kind) {
     }
     if (fs::exists(root / "project.pbxproj")) { kind = "xcodeproj"; return "pbxproj"; }
     if (fs::exists(root / "project.xcproj")) { kind = "xcodeproj"; return "xcproj"; }
+    fs::path xbuildSpec;
+    if (find_xbuild_spec(root, xbuildSpec)) {
+      kind = "xbuild";
+      return xbuildSpec.filename().string();
+    }
     if (fs::exists(root / "project.yml")) { kind = "xcodegen"; return "project.yml"; }
     if (fs::exists(root / "project.yaml")) { kind = "xcodegen"; return "project.yaml"; }
     if (fs::exists(root / "Package.swift")) { kind = "swiftpm"; return "swiftpm"; }
     if (fs::exists(root / "Cargo.toml")) { kind = "cargo"; return "cargo"; }
+  }
+  if (!fs::is_directory(root, ec)) {
+    fs::path xbuildSpec;
+    if (find_xbuild_spec(root, xbuildSpec)) {
+      kind = "xbuild";
+      return xbuildSpec.filename().string();
+    }
   }
   if (root.filename() == "project.pbxproj") { kind = "pbxproj"; return "pbxproj"; }
   if (root.filename() == "project.xcproj") { kind = "xcproj"; return "xcproj"; }
@@ -125,6 +213,26 @@ extern "C" char* xbuild_project_inspect_json(const char* path) {
 
   std::string kind;
   const std::string format = detect_format(root, kind);
+
+  std::string version;
+  if (kind == "xbuild") {
+    fs::path spec;
+    std::string error;
+    if (!find_xbuild_spec(root, spec)) {
+      error = "no xbuild project file at " + root.string();
+    } else if (!xbuild_version_key(spec, version)) {
+      error = "xbuild project file must set xbuild_version: " + spec.string();
+    } else if (!valid_xbuild_version(version)) {
+      error = "xbuild_version must be an integer in " + spec.string();
+    }
+    if (!error.empty()) {
+      std::ostringstream out;
+      out << "{\"ok\":false,\"path\":\"" << escape(root.string())
+          << "\",\"error\":\"" << escape(error) << "\"}";
+      return ::strdup(out.str().c_str());
+    }
+  }
+
   fs::path scanRoot = root;
   if (!fs::is_directory(scanRoot, ec)) {
     if (kind == "pbxproj" || kind == "xcproj") {
@@ -138,9 +246,14 @@ extern "C" char* xbuild_project_inspect_json(const char* path) {
   std::ostringstream out;
   out << "{\"ok\":true"
       << ",\"path\":\"" << escape(root.string()) << "\""
-      << ",\"kind\":\"" << escape(kind) << "\""
-      << ",\"format\":\"" << escape(format) << "\""
-      << ",\"files\":" << scan.files
+      << ",\"kind\":\"" << escape(kind) << "\"";
+  if (kind == "xbuild") {
+    out << ",\"format\":\"" << escape(format) << "\""
+        << ",\"xbuild_version\":\"" << escape(version) << "\"";
+  } else {
+    out << ",\"format\":\"" << escape(format) << "\"";
+  }
+  out << ",\"files\":" << scan.files
       << ",\"languages\":{"
       << "\"swift\":" << (scan.swift ? "true" : "false")
       << ",\"objc\":" << (scan.objc ? "true" : "false")
@@ -246,6 +359,22 @@ extern "C" int xbuild_project_build(const char* path, const char* configuration,
                                          derived_data, err, errlen);
   } else if (kind == "xcodegen") {
     return xbuild_xcodegen_build_native(root.c_str(), config.c_str(), sdk,
+                                        derived_data, err, errlen);
+  } else if (kind == "xbuild") {
+    // An Xbuild Project File (a YAML file with a top-level xbuild_version)
+    // uses the same target schema as an XcodeGen project.yml spec.
+    fs::path spec;
+    if (!find_xbuild_spec(root, spec)) {
+      return fail("no xbuild project file at " + root.string());
+    }
+    std::string version;
+    if (!xbuild_version_key(spec, version)) {
+      return fail("xbuild project file must set xbuild_version: " + spec.string());
+    }
+    if (!valid_xbuild_version(version)) {
+      return fail("xbuild_version must be an integer in " + spec.string());
+    }
+    return xbuild_xcodegen_build_native(spec.c_str(), config.c_str(), sdk,
                                         derived_data, err, errlen);
   } else if (kind == "swiftpm") {
     command = "swift build -c " + std::string(config == "Release" ? "release" : "debug");

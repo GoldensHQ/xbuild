@@ -306,6 +306,8 @@ struct Project {
   std::map<std::string, fs::path> filePaths;
   std::vector<std::string> targetIds;
   Settings projectSettings;
+  // Project-level `packages:` entries: package name -> directory on disk.
+  std::map<std::string, fs::path> packages;
 };
 
 void walk_group(const Val& objects, const std::string& id, const fs::path& base,
@@ -379,6 +381,51 @@ std::string darwin_sdk_bundle() {
     if (fs::exists(bundle / "swift-sdk.json")) return bundle.string();
   }
   return std::string();
+}
+
+// Swift stdlib that matches the iPhoneOS SDK. On Linux the SDK alone has no
+// compiler-compatible stdlib, so builds take it from the Darwin SDK bundle
+// (xtool's swift-sdk directory) when one is installed.
+std::string swift_resource_dir() {
+  std::string bundle = darwin_sdk_bundle();
+  if (bundle.empty()) return std::string();
+  fs::path rd = fs::path(bundle) / "Developer" / "Toolchains" /
+                "XcodeDefault.xctoolchain" / "usr" / "lib" / "swift";
+  if (!fs::exists(rd)) return std::string();
+  return rd.string();
+}
+
+// Links Mach-O for iOS on a Linux host. The SDK is built for arm64e/arm64e.x1
+// symbol tables, which older LLD builds reject, so the newest ld64.lld that is
+// installed is picked instead of whichever one happens to be on PATH first.
+std::string find_ld64() {
+  std::vector<std::string> candidates;
+  if (const char* env = std::getenv("XBUILD_LD64")) {
+    if (*env) candidates.push_back(env);
+  }
+  std::string bundle = darwin_sdk_bundle();
+  if (!bundle.empty()) candidates.push_back(bundle + "/toolset/bin/ld64.lld");
+  candidates.push_back("/usr/bin/ld64.lld");
+  candidates.push_back("/usr/local/bin/ld64.lld");
+  std::string best;
+  int bestMajor = 0;
+  for (const auto& candidate : candidates) {
+    std::error_code ec;
+    if (!fs::exists(candidate, ec)) continue;
+    FILE* pipe = popen((quote(candidate) + " --version 2>/dev/null").c_str(), "r");
+    if (!pipe) continue;
+    std::string output;
+    char buffer[256];
+    while (fgets(buffer, sizeof(buffer), pipe)) output += buffer;
+    pclose(pipe);
+    size_t at = output.find("LLD ");
+    int major = at == std::string::npos ? 0 : std::atoi(output.c_str() + at + 4);
+    if (major > bestMajor) {
+      bestMajor = major;
+      best = candidate;
+    }
+  }
+  return best;
 }
 
 void prepare_toolchain() {
@@ -481,6 +528,16 @@ void copy_tree(const fs::path& from, const fs::path& to) {
   fs::copy(from, to, fs::copy_options::recursive | fs::copy_options::copy_symlinks, ec);
 }
 
+// What a target's local SwiftPM packages contribute to its compile and link
+// lines. Filled by build_swift_packages() (swift_package.inc).
+struct PackageLink {
+  std::vector<std::string> includeDirs;   // -I: compiled module directories
+  std::vector<fs::path> archives;         // static libraries to link
+  std::vector<std::string> frameworkDirs; // -F: slices that hold .framework
+  std::vector<std::string> frameworks;    // -framework names
+  std::vector<fs::path> frameworkBundles; // copied into <app>/Frameworks
+};
+
 struct Target {
   std::string id;
   std::string name;
@@ -492,6 +549,8 @@ struct Target {
   std::vector<std::string> frameworks;
   std::vector<std::pair<std::string, std::string>> preScripts;
   std::vector<std::pair<std::string, std::string>> postScripts;
+  // `dependencies: - package: X, product: Y` entries, as (package, product).
+  std::vector<std::pair<std::string, std::string>> packageProducts;
   std::vector<std::string> dependencies;
   std::map<std::string, std::string> builtins;
   std::string module;
@@ -503,6 +562,11 @@ int build_target(Project& p, Target& t, const std::string& configuration,
                  const std::string& sdk, const fs::path& products,
                  const fs::path& intermediates, std::vector<std::string>& built,
                  char* err, size_t errlen);
+
+bool build_swift_packages(const Target& target, const Project& project,
+                          const std::string& triple, const std::string& sdk,
+                          const std::string& configuration, const fs::path& intermediates,
+                          PackageLink& link, char* err, size_t errlen);
 
 int run_script(const std::string& name, const std::string& body, const Project& p,
                const Target& t, const std::string& configuration) {
@@ -567,6 +631,31 @@ int build_target(Project& p, Target& t, const std::string& configuration,
   if (executableName.empty()) executableName = t.name;
   t.executable = isLibraryTarget ? products / t.productPath : bundle / executableName;
 
+  // Build cache: skip targets whose product is newer than all of their inputs.
+  if (!std::getenv("XBUILD_NO_CACHE")) {
+    if (fs::exists(t.executable)) {
+      struct stat productStat;
+      if (stat(t.executable.c_str(), &productStat) == 0) {
+        bool stale = false;
+        for (const auto& src : t.sources) {
+          struct stat srcStat;
+          if (stat(src.c_str(), &srcStat) == 0 && srcStat.st_mtime > productStat.st_mtime)
+            stale = true;
+        }
+        for (const auto& res : t.resources) {
+          struct stat resStat;
+          if (stat(res.c_str(), &resStat) == 0 && resStat.st_mtime > productStat.st_mtime)
+            stale = true;
+        }
+        if (!t.sources.empty() && !stale) {
+          std::fprintf(stdout, "cache hit: %s\n", t.name.c_str());
+          built.push_back(t.id);
+          return 0;
+        }
+      }
+    }
+  }
+
   for (const auto& s : t.preScripts) {
     if (run_script(s.first, s.second, p, t, configuration) != 0)
       return fail("pre-build script failed: " + s.first);
@@ -585,6 +674,14 @@ int build_target(Project& p, Target& t, const std::string& configuration,
   std::vector<std::string> definitions = values(t.settings, "GCC_PREPROCESSOR_DEFINITIONS", t.builtins);
   std::string bridging = scalar(t.settings, "SWIFT_OBJC_BRIDGING_HEADER", t.builtins);
   std::string extensionOnly = scalar(t.settings, "APPLICATION_EXTENSION_API_ONLY", t.builtins);
+
+  PackageLink packages;
+  if (!t.packageProducts.empty()) {
+    if (!build_swift_packages(t, p, triple, sdk, configuration, intermediates, packages, err,
+                              errlen)) {
+      return 1;
+    }
+  }
 
   std::vector<fs::path> swiftSources;
   std::vector<fs::path> clangSources;
@@ -646,6 +743,8 @@ int build_target(Project& p, Target& t, const std::string& configuration,
     if (!bridging.empty()) cmd += " -import-objc-header " + quote(bridging);
     for (const auto& h : headers) cmd += " -Xcc -I -Xcc " + quote(h);
     for (const auto& f : frameworkPaths) cmd += " -F" + quote(f);
+    for (const auto& f : packages.frameworkDirs) cmd += " -F" + quote(f);
+    for (const auto& inc : packages.includeDirs) cmd += " -I " + quote(inc);
     std::string opt = scalar(t.settings, "SWIFT_OPTIMIZATION_LEVEL", t.builtins);
     if (!opt.empty()) cmd += " " + quote(opt);
     std::string conditions = scalar(t.settings, "SWIFT_ACTIVE_COMPILATION_CONDITIONS", t.builtins);
@@ -657,6 +756,9 @@ int build_target(Project& p, Target& t, const std::string& configuration,
     if (extensionOnly == "YES") cmd += " -application-extension";
     for (const auto& src : swiftSources) cmd += " " + quote(src.string());
     cmd += " -o " + quote(swiftObj.string());
+    if (std::getenv("XBUILD_DEBUG_PACKAGES")) {
+      std::fprintf(stderr, "xbuild: swiftc %s\n", cmd.c_str());
+    }
     if (run(cmd, p.dir) != 0) return fail("Swift compile failed for " + t.name);
     objects.push_back(swiftObj);
   }
@@ -668,7 +770,20 @@ int build_target(Project& p, Target& t, const std::string& configuration,
   bool isStaticLibrary = t.productType.find("library.static") != std::string::npos;
   std::string link = quote(swiftc) + " -target " + quote(triple) + " -sdk " + quote(sdk);
 #if !defined(__APPLE__)
-  link += " -use-ld=lld";
+  std::string linker = find_ld64();
+  if (!linker.empty()) {
+    // With an explicit linker path the driver does not pass the Mach-O target
+    // flags itself, so they are spelled out here.
+    link += " -use-ld=" + quote(linker) +
+            " -Xlinker -arch -Xlinker arm64" +
+            " -Xlinker -platform_version -Xlinker ios -Xlinker " + quote(deployment) +
+            " -Xlinker " + quote(deployment);
+  } else {
+    link += " -use-ld=lld";
+  }
+  // Static C/C++ archives (e.g. simpleidevice, zsign) reference the C++
+  // runtime; link libc++ and libc++abi for every cross-linked darwin target.
+  link += " -Xlinker -lc++ -Xlinker -lc++abi";
 #endif
   if (isFramework || isDynamicLibrary) link += " -emit-library";
   if (isStaticLibrary) link += " -emit-library -static";
@@ -681,6 +796,9 @@ int build_target(Project& p, Target& t, const std::string& configuration,
   for (const auto& l : libraryPaths) link += " -L" + quote(l);
   for (const auto& f : frameworkPaths) link += " -F" + quote(f);
   for (const auto& f : t.frameworks) link += " -framework " + quote(f);
+  for (const auto& f : packages.frameworkDirs) link += " -F" + quote(f);
+  for (const auto& f : packages.frameworks) link += " -framework " + quote(f);
+  for (const auto& archive : packages.archives) link += " " + quote(archive.string());
   for (const auto& flag : ldflags) {
     if (flag == "-ObjC") link += " -Xlinker -ObjC";
     else if (flag.empty()) continue;
@@ -771,12 +889,19 @@ int build_target(Project& p, Target& t, const std::string& configuration,
   if (!isLibraryTarget) {
     write_file(bundle / "PkgInfo",
                t.productType == "com.apple.product-type.application" ? "APPL????" : "XPC!????");
+    // A package can ship a dynamic xcframework slice (EMProxy is one). SwiftPM
+    // embeds those in Xcode builds, so the bundle carries a copy as well and
+    // the target's rpath (@executable_path/Frameworks) resolves it.
+    for (const auto& framework : packages.frameworkBundles) {
+      copy_tree(framework, bundle / "Frameworks" / framework.filename());
+    }
   }
 
   built.push_back(t.id);
   return 0;
 }
 
+#include "swift_package.inc"
 #include "xcodegen.inc"
 
 }  // namespace

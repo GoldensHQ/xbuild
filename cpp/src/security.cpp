@@ -111,6 +111,77 @@ extern "C" int xbuild_app_sign(const char *app_path, const char *p12_path,
   return 0;
 }
 
+extern "C" int xbuild_app_sign_identity(const char *app_path, const char *cert_path,
+                                         const char *key_path, const char *password,
+                                         const char *provisioning_profile,
+                                         const char *bundle_id, char *err,
+                                         size_t errlen) {
+  if (!has_value(app_path)) {
+    write_error(err, errlen, "missing .app or .ipa path");
+    return -1;
+  }
+  if (!has_value(cert_path) || !has_value(key_path)) {
+    write_error(err, errlen, "missing certificate or private key");
+    return -1;
+  }
+  if (!has_value(provisioning_profile)) {
+    write_error(err, errlen, "missing provisioning profile");
+    return -1;
+  }
+
+  xbuild::SimpleIDeviceAPI &sid = xbuild::simpleidevice();
+  if (!sid.zsign_sign) {
+    write_error(err, errlen,
+                "simpleidevice signing (sid_zsign_sign) not found");
+    return -1;
+  }
+
+  std::error_code ec;
+  const bool is_dir = fs::is_directory(app_path, ec);
+  ec.clear();
+  const bool is_file = fs::is_regular_file(app_path, ec);
+  if (!is_dir && !is_file) {
+    write_error(err, errlen, std::string(app_path) + " is not an .app bundle or .ipa");
+    return -1;
+  }
+
+  sid_zsign_options options{};
+  options.cert_file = cert_path;
+  options.pkey_file = key_path;
+  options.prov_file = provisioning_profile;
+  options.password = has_value(password) ? password : "";
+  options.bundle_id = has_value(bundle_id) ? bundle_id : nullptr;
+  options.adhoc = 0;
+  options.sha256_only = 1;
+
+  std::string output;
+  if (is_dir) {
+    output.clear();
+  } else {
+    output = temporary_ipa(app_path);
+  }
+
+  int status = sid.zsign_sign(app_path, output.c_str(), &options);
+  if (status != 0) {
+    write_error(err, errlen, sid.error());
+    return status;
+  }
+
+  if (!output.empty()) {
+    fs::remove(app_path, ec);
+    if (ec) {
+      write_error(err, errlen, "could not replace " + std::string(app_path) + ": " + ec.message());
+      return -1;
+    }
+    fs::rename(output, app_path, ec);
+    if (ec) {
+      write_error(err, errlen, "could not move signed IPA into place: " + ec.message());
+      return -1;
+    }
+  }
+  return 0;
+}
+
 extern "C" int xbuild_security_store(const char *service, const char *account,
                                      const char *secret) {
   xbuild::SimpleIDeviceAPI &sid = xbuild::simpleidevice();

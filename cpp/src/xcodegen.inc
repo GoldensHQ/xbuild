@@ -394,6 +394,20 @@ int xcodegen_build_impl(const char* specPath, const char* configuration,
   project.language = language;
   apply_settings(project.projectSettings, root.get("settings"), configurationName);
 
+  // Local SwiftPM packages the targets can depend on. Only `path:` entries are
+  // buildable without a package registry; remote ones are ignored here.
+  if (const Yaml* packages = root.get("packages")) {
+    if (packages->type == Yaml::Map) {
+      for (const auto& entry : packages->map) {
+        std::string path = yaml_text(entry.second.get("path"));
+        if (path.empty()) continue;
+        fs::path resolved = path;
+        if (resolved.is_relative()) resolved = base / resolved;
+        project.packages[entry.first] = fs::absolute(resolved);
+      }
+    }
+  }
+
   std::map<std::string, std::string> projectBuiltins;
   projectBuiltins["SRCROOT"] = base.string();
   projectBuiltins["PROJECT_NAME"] = yaml_text(root.get("name"));
@@ -447,6 +461,11 @@ int xcodegen_build_impl(const char* specPath, const char* configuration,
     std::string deployment =
         yaml_platform_version(targetSpec.get("deploymentTarget"), "iOS");
     if (deployment.empty()) deployment = yaml_platform_version(optionDeployment, "iOS");
+    // A spec can also state the minimum in settings; keep that instead of
+    // overwriting it with the default.
+    if (deployment.empty()) {
+      deployment = scalar(target.settings, "IPHONEOS_DEPLOYMENT_TARGET", target.builtins);
+    }
     if (deployment.empty()) deployment = "17.0";
     target.settings["IPHONEOS_DEPLOYMENT_TARGET"] = {deployment};
 
@@ -521,10 +540,29 @@ int xcodegen_build_impl(const char* specPath, const char* configuration,
           }
         }
 
+        // `- package: Minimuxer` with an optional `product:`. Package products
+        // are compiled and linked by build_swift_packages().
+        std::string packageName = yaml_text(dependency.get("package"));
+        if (!packageName.empty()) {
+          std::string product = yaml_text(dependency.get("product"));
+          if (product.empty()) product = packageName;
+          target.packageProducts.push_back({packageName, product});
+        }
+
         std::string library = yaml_text(dependency.get("sdk"));
         if (!library.empty()) {
           fs::path path = library;
           std::string libName = path.filename().string();
+          // A `- sdk: Name.framework` entry is a framework, not a library.
+          if (libName.size() > 10 &&
+              libName.compare(libName.size() - 10, 10, ".framework") == 0) {
+            std::string frameworkName = libName.substr(0, libName.size() - 10);
+            if (std::find(target.frameworks.begin(), target.frameworks.end(),
+                          frameworkName) == target.frameworks.end()) {
+              target.frameworks.push_back(frameworkName);
+            }
+            continue;
+          }
           if (libName.size() > 4 && libName.compare(libName.size() - 4, 4, ".tbd") == 0) {
             libName = libName.substr(0, libName.size() - 4);
           }

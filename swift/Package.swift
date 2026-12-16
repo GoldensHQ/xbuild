@@ -11,6 +11,7 @@ var linkerSettings: [LinkerSetting] = [
         "-L", libDir,
         "-lxbuild_core",
         "-lxbuild_apple",
+        "-lplist-2.0",
     ])
 ]
 

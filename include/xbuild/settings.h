@@ -16,6 +16,10 @@ const char* xbuild_settings_path(void);
 /// Directory that holds SDKs installed with `xbuild sdk install`.
 const char* xbuild_settings_sdk_dir(void);
 
+/// Directory that holds signing materials (certificates/keys/profiles).
+/// Defaults to a per-user data directory; override with XBUILD_SIGNING_DIR.
+const char* xbuild_settings_signing_dir(void);
+
 /// The whole settings document as a newly allocated JSON object.
 /// Free with xbuild_free_string.
 char* xbuild_settings_json(void);

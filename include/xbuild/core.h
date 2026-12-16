@@ -40,6 +40,13 @@ char* xbuild_device_list_json(void);
 int xbuild_device_install(const char* udid, const char* app_path,
                           char* err, size_t errlen);
 
+/// Launch an installed app on the device identified by `udid` and detach.
+/// Uses the RSD debug proxy on iOS 17+ and classic debugserver on older iOS.
+/// Returns 0 on success and writes a diagnostic into `err` on failure.
+int xbuild_device_launch(const char* udid, const char* bundle_id,
+                         const char* const* app_args, size_t app_argc,
+                         char* err, size_t errlen);
+
 /// Free a string returned by this library.
 void xbuild_free_string(char* value);
 
