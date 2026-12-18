@@ -669,6 +669,9 @@ func run() -> Int32 {
                 return status
             }
             print("install finished")
+            // Give the device a moment to settle after the install
+            // before the launch step resolves the app path.
+            Thread.sleep(forTimeInterval: 2)
         }
 
         if !noLaunch {
