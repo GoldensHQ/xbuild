@@ -39,7 +39,10 @@ func usage() {
       inspect <path>                  Inspect a project (.xcodeproj, project.yml,
                                     xbuild_version YAML, SwiftPM or Cargo)
       build <path> [--release]        Build a project
-      run <path> [--release]           Build and run a project (SwiftPM/Cargo:
+      build <path> [--release] [--ipa [path]]
+                                    Package the built app as an .ipa
+      build <path> [--release] [--ipa [path]]
+                                    Build and package the app as an .ipa      run <path> [--release]           Build and run a project (SwiftPM/Cargo:
                                     run the executable; iOS: install and
                                     launch on a device)
       devices                         List connected iOS devices
@@ -556,6 +559,20 @@ func run() -> Int32 {
         let destination = option("--destination")
         let derivedData = option("--derived-data")
         if args.contains("--no-cache") { setenv("XBUILD_NO_CACHE", "1", 1) }
+
+        let wantsIPA = args.contains("--ipa") ||
+            ["ipa"].contains((option("--format") ?? option("--output-format") ?? "").lowercased())
+        var ipaOutputPath: String? = nil
+        if let index = args.firstIndex(of: "--ipa"), index + 1 < args.count {
+            let next = args[index + 1]
+            if !next.hasPrefix("--") { ipaOutputPath = next }
+        }
+        for arg in args {
+            if arg.hasPrefix("--ipa=") {
+                ipaOutputPath = String(arg.dropFirst("--ipa=".count))
+            }
+        }
+
         var error = [CChar](repeating: 0, count: 1024)
         let status = xbuild_project_build(
             path, configuration, sdk, destination, derivedData, &error, error.count
@@ -565,6 +582,82 @@ func run() -> Int32 {
             return status
         }
         print("build finished")
+
+        if wantsIPA {
+            func absolutePath(_ value: String) -> String {
+                if (value as NSString).isAbsolutePath { return value }
+                return FileManager.default.currentDirectoryPath + "/" + value
+            }
+            let absolute = absolutePath(path)
+            let derivedRoot: String
+            if let dd = derivedData, !dd.isEmpty {
+                derivedRoot = absolutePath(dd)
+            } else if absolute.hasSuffix(".xcodeproj") {
+                derivedRoot = (absolute as NSString).deletingLastPathComponent + "/build/xbuild-derived"
+            } else if absolute.hasSuffix(".pbxproj") {
+                derivedRoot = (((absolute as NSString).deletingLastPathComponent as NSString).deletingLastPathComponent) + "/build/xbuild-derived"
+            } else if absolute.hasSuffix(".yml") || absolute.hasSuffix(".yaml") {
+                derivedRoot = (absolute as NSString).deletingLastPathComponent + "/build/xbuild-derived"
+            } else {
+                derivedRoot = absolute + "/build/xbuild-derived"
+            }
+            let productsDir = derivedRoot + "/Build/Products/" + configuration + "-iphoneos"
+            var appPath: String? = nil
+            if let entries = try? FileManager.default.contentsOfDirectory(atPath: productsDir) {
+                for entry in entries where entry.hasSuffix(".app") {
+                    appPath = productsDir + "/" + entry
+                    break
+                }
+            }
+            guard let app = appPath else {
+                print("no .app found in \(productsDir)")
+                return 1
+            }
+            let appName = (app as NSString).lastPathComponent
+            let baseName = (appName as NSString).deletingPathExtension
+            let defaultIPA = productsDir + "/" + baseName + ".ipa"
+            let targetIPA = ipaOutputPath ?? defaultIPA
+            let parent = (targetIPA as NSString).deletingLastPathComponent
+            try? FileManager.default.createDirectory(atPath: parent, withIntermediateDirectories: true)
+            try? FileManager.default.removeItem(atPath: targetIPA)
+
+            let script = """
+            import os, sys, zipfile
+            app = sys.argv[1]
+            out = sys.argv[2]
+            base = os.path.basename(app)
+            with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+                for root, dirs, files in os.walk(app):
+                    rel = os.path.relpath(root, app)
+                    arc = "Payload/" + base if rel == "." else "Payload/" + base + "/" + rel
+                    info = zipfile.ZipInfo(arc + "/")
+                    try:
+                        info.external_attr = (os.stat(root).st_mode & 0xFFFF) << 16
+                    except OSError:
+                        pass
+                    z.writestr(info, "")
+                    for name in files:
+                        full = os.path.join(root, name)
+                        z.write(full, arc + "/" + name)
+            """
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+            process.arguments = ["python3", "-c", script, app, targetIPA]
+            process.standardOutput = FileHandle.standardOutput
+            process.standardError = FileHandle.standardError
+            do {
+                try process.run()
+                process.waitUntilExit()
+            } catch {
+                print("ipa packaging failed: \(error)")
+                return 1
+            }
+            if process.terminationStatus != 0 {
+                print("ipa packaging failed")
+                return process.terminationStatus
+            }
+            print("packaged \(targetIPA)")
+        }
         return 0
     case "run":
         guard let path = args.first else { usage(); return 1 }

@@ -110,6 +110,7 @@ Then build the project folder (the one containing `project.yml`):
 ```bash
 xbuild build MyApp
 xbuild build MyApp --release --derived-data build/out
+xbuild build MyApp --release --ipa            # also package an .ipa
 ```
 
 Products land in the derived data folder, by default
