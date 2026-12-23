@@ -1,0 +1,6 @@
+#!/bin/sh
+HERE="$(dirname "$(readlink -f "$0")")"
+# The bundled shared libraries live in usr/lib; make them available to the
+# loader on hosts that do not have the same runtime installed.
+export LD_LIBRARY_PATH="$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+exec "$HERE/usr/bin/xbuild" "$@"

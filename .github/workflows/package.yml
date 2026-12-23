@@ -36,6 +36,7 @@ jobs:
           arch="$(uname -m)"
           appdir="$PWD/dist/xbuild.AppDir"
           mkdir -p "$appdir/usr/bin" \
+                   "$appdir/usr/lib" \
                    "$appdir/usr/share/applications" \
                    "$appdir/usr/share/icons/hicolor/256x256/apps"
           install -m 755 build/bin/xbuild "$appdir/usr/bin/xbuild"

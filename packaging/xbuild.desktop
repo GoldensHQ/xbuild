@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=xbuild
+Comment=Build iOS and macOS apps without Xcode
+Exec=xbuild
+Icon=xbuild
+Terminal=true
+Categories=Development;Utility;
