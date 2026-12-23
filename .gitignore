@@ -4,7 +4,6 @@
 /artifacts
 /.tmp
 /.build
-"
 .DS_Store
 /hello-objc/
 /dist

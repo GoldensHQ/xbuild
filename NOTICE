@@ -9,9 +9,9 @@ Third-party components
 ----------------------
 
 - coreui-car (https://github.com/GoldensHQ/coreui-car): GPL-3.0-or-later.
-  Vendored under app/vendor/coreui-car; its license is kept at
-  app/vendor/coreui-car/LICENSE.
+  Vendored under vendor/coreui-car; its license is kept at
+  vendor/coreui-car/LICENSE.
 
 - simpleidevice (https://github.com/GoldensHQ/simpleidevice): LGPL-2.1-or-later.
-  Vendored as a submodule under vendor/simpleidevice; its licenses are kept at
-  vendor/simpleidevice/COPYING.LESSER and vendor/simpleidevice/COPYING.
+  Included as a git submodule under vendor/simpleidevice; its licenses are
+  kept at vendor/simpleidevice/COPYING.LESSER and vendor/simpleidevice/COPYING.

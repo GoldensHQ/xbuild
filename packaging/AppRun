@@ -1,6 +1,0 @@
-#!/bin/sh
-HERE="$(dirname "$(readlink -f "$0")")"
-# Swift's runtime libraries are bundled in usr/lib; make them available to the
-# loader on hosts without a Swift toolchain installed.
-export LD_LIBRARY_PATH="$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-exec "$HERE/usr/bin/xbuild" "$@"
