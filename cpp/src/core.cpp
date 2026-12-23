@@ -5,7 +5,7 @@
 #include <string>
 
 #ifndef XBUILD_VERSION
-#define XBUILD_VERSION "0.1.0"
+#define XBUILD_VERSION "1.0.0"
 #endif
 
 extern "C" const char* xbuild_core_version(void) { return XBUILD_VERSION; }
