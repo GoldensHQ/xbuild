@@ -1,4 +1,0 @@
-module CXBuild {
-    header "xbuild.h"
-    export *
-}

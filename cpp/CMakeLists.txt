@@ -24,3 +24,28 @@ target_compile_features(xbuild_core PUBLIC cxx_std_17)
 if(UNIX)
   target_link_libraries(xbuild_core PRIVATE ${CMAKE_DL_LIBS})
 endif()
+
+# CLI frontend.
+add_executable(xbuild src/cli.cpp)
+target_link_libraries(xbuild PRIVATE xbuild_core)
+
+# The backend uses libplist directly for device and Apple ID payloads, so the
+# executable has to resolve those symbols at link time.
+if(APPLE)
+  # Homebrew installs libplist outside the default search path.
+  list(APPEND CMAKE_PREFIX_PATH /opt/homebrew /usr/local)
+endif()
+find_package(PkgConfig QUIET)
+if(PkgConfig_FOUND)
+  pkg_check_modules(LIBPLIST QUIET libplist-2.0)
+endif()
+if(NOT LIBPLIST_FOUND)
+  find_path(LIBPLIST_INCLUDE_DIRS plist/plist.h)
+  find_library(LIBPLIST_LIBRARIES NAMES plist-2.0 plist)
+endif()
+if(LIBPLIST_LIBRARIES)
+  target_include_directories(xbuild PRIVATE ${LIBPLIST_INCLUDE_DIRS})
+  target_link_libraries(xbuild PRIVATE ${LIBPLIST_LIBRARIES})
+else()
+  target_link_libraries(xbuild PRIVATE plist-2.0)
+endif()

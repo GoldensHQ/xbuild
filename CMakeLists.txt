@@ -8,6 +8,7 @@ if(APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
   set(CMAKE_OSX_DEPLOYMENT_TARGET 14.0)
 endif()
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 
 if(APPLE)
   enable_language(OBJC)
@@ -22,3 +23,5 @@ else()
   add_library(xbuild_apple STATIC cpp/src/apple_stub.cpp)
   target_include_directories(xbuild_apple PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 endif()
+
+target_link_libraries(xbuild PRIVATE xbuild_apple)

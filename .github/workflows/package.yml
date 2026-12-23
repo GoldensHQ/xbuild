@@ -20,19 +20,11 @@ jobs:
           submodules: recursive
           fetch-depth: 0
 
-      - name: Install Swift
-        uses: swift-actions/setup-swift@v2
-        with:
-          swift-version: '6.0'
-
       - name: Install build tools
         run: |
           sudo apt-get update
-          # Swift on Linux needs these to build Foundation; pkg-config and
-          # OpenSSL headers are picked up by optional native dependencies.
           sudo apt-get install -y --no-install-recommends \
-            cmake pkg-config clang libssl-dev \
-            libcurl4-openssl-dev libxml2-dev libsqlite3-dev libicu-dev
+            cmake pkg-config clang libplist-dev
 
       - name: Build
         run: ./scripts/build.sh
@@ -46,7 +38,7 @@ jobs:
           mkdir -p "$appdir/usr/bin" \
                    "$appdir/usr/share/applications" \
                    "$appdir/usr/share/icons/hicolor/256x256/apps"
-          install -m 755 swift/.build/release/xbuild "$appdir/usr/bin/xbuild"
+          install -m 755 build/bin/xbuild "$appdir/usr/bin/xbuild"
           install -m 755 packaging/AppRun "$appdir/AppRun"
           install -m 644 packaging/xbuild.desktop "$appdir/xbuild.desktop"
           install -m 644 packaging/xbuild.desktop "$appdir/usr/share/applications/xbuild.desktop"
@@ -54,10 +46,8 @@ jobs:
           install -m 644 packaging/xbuild.png "$appdir/.DirIcon"
           install -m 644 packaging/xbuild.png \
                    "$appdir/usr/share/icons/hicolor/256x256/apps/xbuild.png"
-          # Swift links its runtime and Foundation libraries dynamically, and
-          # those are absent on machines without a Swift toolchain. Bundle the
-          # full shared-library closure (excluding glibc's core libraries), so
-          # the AppImage runs on a stock Linux distribution.
+          # Bundle the shared-library closure (excluding glibc's core
+          # libraries) so the AppImage runs on a stock Linux distribution.
           files=("$appdir/usr/bin/xbuild")
           while :; do
             new=()
@@ -109,6 +99,9 @@ jobs:
           submodules: recursive
           fetch-depth: 0
 
+      - name: Install dependencies
+        run: brew install libplist pkg-config
+
       - name: Build
         run: ./scripts/build.sh
 
@@ -119,7 +112,7 @@ jobs:
           arch="$(uname -m)"
           stage="dist/xbuild-${version}"
           mkdir -p "$stage/bin"
-          install -m 755 swift/.build/release/xbuild "$stage/bin/xbuild"
+          install -m 755 build/bin/xbuild "$stage/bin/xbuild"
           install -m 644 README.md LICENSE NOTICE "$stage/"
           hdiutil create \
             -volname "xbuild ${version}" \

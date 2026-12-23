@@ -6,8 +6,8 @@ A cross-platform Xcode alternative.
 
 ### 1. Install and see the help
 
-**From source (Linux and macOS).** You need CMake 3.20+, a C++17 compiler and
-Swift 6. The build also needs `swiftc`/`clang` on `PATH` at *run* time,
+**From source (Linux and macOS).** You need CMake 3.20+ and a C++17
+compiler. The build also needs `swiftc`/`clang` on `PATH` at *run* time,
 since the native builder compiles with the command-line toolchain. Device
 features (listing, install, signing, secrets) are loaded at run time from
 [simpleidevice](https://github.com/GoldensHQ/simpleidevice); no Rust toolchain
@@ -15,7 +15,7 @@ or build-time dependency on it is required.
 
 ```bash
 ./scripts/build.sh
-cp swift/.build/release/xbuild ~/.local/bin/   # or anywhere else on your PATH
+cp build/bin/xbuild ~/.local/bin/   # or anywhere else on your PATH
 ```
 
 **Prebuilt.** The `Package` workflow builds an AppImage on Linux and a DMG on
@@ -266,7 +266,7 @@ library; xbuild also checks the usual Homebrew/MacPorts locations and
 
 ## Build
 
-Requires CMake 3.20+, a C++17 compiler and Swift 6.
+Requires CMake 3.20+ and a C++17 compiler.
 
 ```bash
 ./scripts/build.sh
@@ -276,7 +276,7 @@ Outputs:
 
 - `build/lib/libxbuild_core.a`
 - `build/lib/libxbuild_apple.a`
-- `swift/.build/release/xbuild`
+- `build/bin/xbuild`
 
 ## License
 

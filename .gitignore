@@ -1,6 +1,4 @@
 /build
-/swift/.build
-
 /artifacts
 /.tmp
 /.build
