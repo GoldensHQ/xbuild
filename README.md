@@ -249,7 +249,8 @@ with `XBUILD_SETTINGS_DIR`.
 (`~/Library/Application Support/xbuild/SDKs` on macOS, `~/.local/share/xbuild/sdks`
 on Linux, override with `XBUILD_SDK_DIR`), installs the newest build of each
 platform it contains and records the path in settings (`sdk.ios` for an
-iPhoneOS SDK). Passing an existing `.sdk` directory links it into the folder
+iPhoneOS SDK). `.xip` archives are unpacked natively on Linux as well as through
+Apple's `xip` tool on macOS. Passing an existing `.sdk` directory links it into the folder
 instead of copying it. The native builder uses that recorded SDK when
 `--sdk` and `XBUILD_SDK` are not set, so an extracted SDK is all a build needs.
 
@@ -266,7 +267,9 @@ library; xbuild also checks the usual Homebrew/MacPorts locations and
 
 ## Build
 
-Requires CMake 3.20+ and a C++17 compiler.
+Requires CMake 3.20+ and a C++17 compiler. On Linux, unpacking `.xip`
+archives also requires the liblzma and zlib development packages
+(`liblzma-dev` and `zlib1g-dev` on Debian/Ubuntu).
 
 ```bash
 ./scripts/build.sh

@@ -2,6 +2,7 @@
 
 #include "json.h"
 #include "settings.h"
+#include "xip.h"
 
 #include <algorithm>
 #include <cctype>
@@ -237,7 +238,7 @@ std::vector<fs::path> find_sdk_dirs(const fs::path& root) {
   fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec);
   fs::recursive_directory_iterator end;
   for (; it != end && !ec; it.increment(ec)) {
-    if (!it->is_directory(ec)) continue;
+    if (it->is_symlink(ec) || !it->is_directory(ec)) continue;
     if (it->path().extension() == ".sdk") {
       found.push_back(it->path());
       it.disable_recursion_pending();
@@ -464,6 +465,14 @@ extern "C" char* xbuild_sdk_extract_json(const char* archive, char* err, size_t 
         set_error(err, errlen, "xip could not expand " + source.string());
         return nullptr;
       }
+    }
+#elif defined(XBUILD_HAVE_XIP_EXTRACTOR)
+    std::string extract_error;
+    if (!xbuild::extract_xip(source, work, extract_error)) {
+      cleanup();
+      set_error(err, errlen,
+                "could not expand " + source.string() + ": " + extract_error);
+      return nullptr;
     }
 #else
     cleanup();

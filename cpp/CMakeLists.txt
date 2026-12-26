@@ -25,6 +25,14 @@ if(UNIX)
   target_link_libraries(xbuild_core PRIVATE ${CMAKE_DL_LIBS})
 endif()
 
+if(UNIX AND NOT APPLE)
+  find_package(LibLZMA REQUIRED)
+  find_package(ZLIB REQUIRED)
+  target_sources(xbuild_core PRIVATE src/xip.cpp)
+  target_link_libraries(xbuild_core PRIVATE LibLZMA::LibLZMA ZLIB::ZLIB)
+  target_compile_definitions(xbuild_core PRIVATE XBUILD_HAVE_XIP_EXTRACTOR=1)
+endif()
+
 # CLI frontend.
 add_executable(xbuild src/cli.cpp)
 target_link_libraries(xbuild PRIVATE xbuild_core)
