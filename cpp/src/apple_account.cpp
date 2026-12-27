@@ -161,10 +161,46 @@ std::vector<std::string> fetch_anisette_servers(xbuild::SimpleIDeviceAPI &sid) {
   return servers;
 }
 
+constexpr size_t kAnisetteBatchSize = 5;
+
+std::vector<std::string> anisette_batch(const std::vector<std::string> &servers,
+                                        size_t attempt) {
+  const size_t start = attempt * kAnisetteBatchSize;
+  if (start >= servers.size()) return {};
+  const size_t end = start + kAnisetteBatchSize < servers.size()
+                         ? start + kAnisetteBatchSize
+                         : servers.size();
+  return std::vector<std::string>(servers.begin() + start,
+                                  servers.begin() + end);
+}
+
+size_t anisette_attempts(const std::vector<std::string> &servers) {
+  const size_t attempts =
+      (servers.size() + kAnisetteBatchSize - 1) / kAnisetteBatchSize;
+  return attempts ? attempts : 1;
+}
+
+bool anisette_retryable_error(const std::string &error) {
+  static const char *const needles[] = {
+      "could not get anisette client info", "could not obtain anisette data",
+      "all anisette servers failed",        "could not fetch anisette",
+      "could not create anisette provider", "no anisette servers",
+      "503",                                "502",
+      "504",                                "curl:",
+      "Timed out",                          "timed out",
+      "Connection",                         "connection",
+  };
+  for (const char *needle : needles) {
+    if (error.find(needle) != std::string::npos) return true;
+  }
+  return false;
+}
+
 bool login_once(xbuild::SimpleIDeviceAPI &sid, const char *apple_id,
                 const char *password, const char *state_path,
-                const char *server, sid_anisette_t **anisette,
-                sid_apple_id_t **account, std::string &error) {
+                const std::vector<std::string> &servers,
+                sid_anisette_t **anisette, sid_apple_id_t **account,
+                std::string &error) {
   if (!sid.anisette_new || !sid.apple_id_new || !sid.apple_id_login) {
     error = "simpleidevice Apple ID support not available";
     return false;
@@ -179,9 +215,14 @@ bool login_once(xbuild::SimpleIDeviceAPI &sid, const char *apple_id,
     }
     return false;
   }
-  if (server && *server && sid.anisette_set_urls) {
-    const char *url = server;
-    sid.anisette_set_urls(*anisette, &url, 1);
+  if (!servers.empty() && sid.anisette_set_urls) {
+    std::vector<const char *> urls;
+    for (const auto &server : servers) {
+      if (!server.empty()) urls.push_back(server.c_str());
+    }
+    if (!urls.empty()) {
+      sid.anisette_set_urls(*anisette, urls.data(), urls.size());
+    }
   }
   if (state_path && *state_path) {
     result = sid.anisette_set_state_path(*anisette, state_path);
@@ -210,11 +251,20 @@ bool login_once(xbuild::SimpleIDeviceAPI &sid, const char *apple_id,
   std::fflush(stdout);
   result = sid.apple_id_login(*account, password ? password : "");
   if (result != SID_E_SUCCESS) {
-    error = "Apple ID sign-in failed";
     const char *detail = sid.last_error ? sid.last_error() : nullptr;
-    if (detail && *detail) {
-      error += ": ";
-      error += detail;
+    if (detail && std::strstr(detail, "-20970")) {
+      error =
+          "Apple turned this sign-in down before checking the password "
+          "(error -20970). Check that the Apple ID's email address has no "
+          "typo. If it's right, try another anisette server "
+          "(set SID_ANISETTE_SERVER) and wait before you retry: more attempts "
+          "won't help, and too many attempts can lock the account.";
+    } else {
+      error = "Apple ID sign-in failed";
+      if (detail && *detail) {
+        error += ": ";
+        error += detail;
+      }
     }
     sid.apple_id_free(*account);
     *account = nullptr;
@@ -230,20 +280,19 @@ bool login(xbuild::SimpleIDeviceAPI &sid, const char *apple_id,
            const char *password, const char *state_path, sid_anisette_t **anisette,
            sid_apple_id_t **account, std::string &error) {
   auto servers = fetch_anisette_servers(sid);
-  const size_t maxAttempts = servers.size() < 5 ? servers.size() : 5;
+  const size_t maxAttempts = anisette_attempts(servers);
   for (size_t attempt = 0; attempt < maxAttempts; attempt++) {
     if (*account) { sid.apple_id_free(*account); *account = nullptr; }
     if (*anisette) { sid.anisette_free(*anisette); *anisette = nullptr; }
     error.clear();
-    if (login_once(sid, apple_id, password, state_path, servers[attempt].c_str(),
+    if (login_once(sid, apple_id, password, state_path, anisette_batch(servers, attempt),
                    anisette, account, error)) {
       return true;
     }
-    if (error.find("503") == std::string::npos || attempt + 1 >= maxAttempts) {
+    if (!anisette_retryable_error(error) || attempt + 1 >= maxAttempts) {
       return false;
     }
-    std::fprintf(stderr, "anisette server %s returned 503; retrying with another server\n",
-                 servers[attempt].empty() ? "(default)" : servers[attempt].c_str());
+    std::fprintf(stderr, "anisette server attempt failed; retrying with another server\n");
   }
   if (error.empty()) error = "Apple ID sign-in failed";
   return false;
@@ -393,16 +442,15 @@ extern "C" char *xbuild_developer_list_teams_json(const char *apple_id,
   }
   xbuild::SimpleIDeviceAPI &sid = xbuild::simpleidevice();
   auto servers = fetch_anisette_servers(sid);
-  const size_t maxAttempts = servers.size() < 5 ? servers.size() : 5;
+  const size_t maxAttempts = anisette_attempts(servers);
   for (size_t attempt = 0; attempt < maxAttempts; attempt++) {
     sid_anisette_t *anisette = nullptr;
     sid_apple_id_t *account = nullptr;
     std::string error;
-    if (!login_once(sid, apple_id, password, state_path, servers[attempt].c_str(),
+    if (!login_once(sid, apple_id, password, state_path, anisette_batch(servers, attempt),
                     &anisette, &account, error)) {
-      if (error.find("503") != std::string::npos && attempt + 1 < maxAttempts) {
-        std::fprintf(stderr, "anisette server %s returned 503; retrying with another server\n",
-                     servers[attempt].empty() ? "(default)" : servers[attempt].c_str());
+      if (anisette_retryable_error(error) && attempt + 1 < maxAttempts) {
+        std::fprintf(stderr, "anisette server attempt failed; retrying with another server\n");
         continue;
       }
       write_error(err, errlen, error);
@@ -421,9 +469,8 @@ extern "C" char *xbuild_developer_list_teams_json(const char *apple_id,
       sid.developer_free(developer);
       sid.apple_id_free(account);
       sid.anisette_free(anisette);
-      if (detail.find("503") != std::string::npos && attempt + 1 < maxAttempts) {
-        std::fprintf(stderr, "anisette server %s returned 503; retrying with another server\n",
-                     servers[attempt].empty() ? "(default)" : servers[attempt].c_str());
+      if (anisette_retryable_error(detail) && attempt + 1 < maxAttempts) {
+        std::fprintf(stderr, "anisette server attempt failed; retrying with another server\n");
         continue;
       }
       write_error(err, errlen, detail);
@@ -436,9 +483,8 @@ extern "C" char *xbuild_developer_list_teams_json(const char *apple_id,
       sid.developer_free(developer);
       sid.apple_id_free(account);
       sid.anisette_free(anisette);
-      if (detail.find("503") != std::string::npos && attempt + 1 < maxAttempts) {
-        std::fprintf(stderr, "anisette server %s returned 503; retrying with another server\n",
-                     servers[attempt].empty() ? "(default)" : servers[attempt].c_str());
+      if (anisette_retryable_error(detail) && attempt + 1 < maxAttempts) {
+        std::fprintf(stderr, "anisette server attempt failed; retrying with another server\n");
         continue;
       }
       write_error(err, errlen, detail);
@@ -515,16 +561,15 @@ extern "C" int xbuild_developer_register_device(const char *apple_id,
   }
   xbuild::SimpleIDeviceAPI &sid = xbuild::simpleidevice();
   auto servers = fetch_anisette_servers(sid);
-  const size_t maxAttempts = servers.size() < 5 ? servers.size() : 5;
+  const size_t maxAttempts = anisette_attempts(servers);
   for (size_t attempt = 0; attempt < maxAttempts; attempt++) {
     sid_anisette_t *anisette = nullptr;
     sid_apple_id_t *account = nullptr;
     std::string error;
-    if (!login_once(sid, apple_id, password, state_path, servers[attempt].c_str(),
+    if (!login_once(sid, apple_id, password, state_path, anisette_batch(servers, attempt),
                     &anisette, &account, error)) {
-      if (error.find("503") != std::string::npos && attempt + 1 < maxAttempts) {
-        std::fprintf(stderr, "anisette server %s returned 503; retrying with another server\n",
-                     servers[attempt].empty() ? "(default)" : servers[attempt].c_str());
+      if (anisette_retryable_error(error) && attempt + 1 < maxAttempts) {
+        std::fprintf(stderr, "anisette server attempt failed; retrying with another server\n");
         continue;
       }
       write_error(err, errlen, error);
@@ -543,9 +588,8 @@ extern "C" int xbuild_developer_register_device(const char *apple_id,
       sid.developer_free(developer);
       sid.apple_id_free(account);
       sid.anisette_free(anisette);
-      if (detail.find("503") != std::string::npos && attempt + 1 < maxAttempts) {
-        std::fprintf(stderr, "anisette server %s returned 503; retrying with another server\n",
-                     servers[attempt].empty() ? "(default)" : servers[attempt].c_str());
+      if (anisette_retryable_error(detail) && attempt + 1 < maxAttempts) {
+        std::fprintf(stderr, "anisette server attempt failed; retrying with another server\n");
         continue;
       }
       write_error(err, errlen, detail);
@@ -558,9 +602,8 @@ extern "C" int xbuild_developer_register_device(const char *apple_id,
       sid.developer_free(developer);
       sid.apple_id_free(account);
       sid.anisette_free(anisette);
-      if (detail.find("503") != std::string::npos && attempt + 1 < maxAttempts) {
-        std::fprintf(stderr, "anisette server %s returned 503; retrying with another server\n",
-                     servers[attempt].empty() ? "(default)" : servers[attempt].c_str());
+      if (anisette_retryable_error(detail) && attempt + 1 < maxAttempts) {
+        std::fprintf(stderr, "anisette server attempt failed; retrying with another server\n");
         continue;
       }
       write_error(err, errlen, detail);
@@ -596,16 +639,15 @@ extern "C" int xbuild_developer_create_certificate(const char *apple_id,
   }
   xbuild::SimpleIDeviceAPI &sid = xbuild::simpleidevice();
   auto servers = fetch_anisette_servers(sid);
-  const size_t maxAttempts = servers.size() < 5 ? servers.size() : 5;
+  const size_t maxAttempts = anisette_attempts(servers);
   for (size_t attempt = 0; attempt < maxAttempts; attempt++) {
     sid_anisette_t *anisette = nullptr;
     sid_apple_id_t *account = nullptr;
     std::string error;
-    if (!login_once(sid, apple_id, password, nullptr, servers[attempt].c_str(),
+    if (!login_once(sid, apple_id, password, nullptr, anisette_batch(servers, attempt),
                     &anisette, &account, error)) {
-      if (error.find("503") != std::string::npos && attempt + 1 < maxAttempts) {
-        std::fprintf(stderr, "anisette server %s returned 503; retrying with another server\n",
-                     servers[attempt].empty() ? "(default)" : servers[attempt].c_str());
+      if (anisette_retryable_error(error) && attempt + 1 < maxAttempts) {
+        std::fprintf(stderr, "anisette server attempt failed; retrying with another server\n");
         continue;
       }
       write_error(err, errlen, error);
@@ -624,9 +666,8 @@ extern "C" int xbuild_developer_create_certificate(const char *apple_id,
       sid.developer_free(developer);
       sid.apple_id_free(account);
       sid.anisette_free(anisette);
-      if (detail.find("503") != std::string::npos && attempt + 1 < maxAttempts) {
-        std::fprintf(stderr, "anisette server %s returned 503; retrying with another server\n",
-                     servers[attempt].empty() ? "(default)" : servers[attempt].c_str());
+      if (anisette_retryable_error(detail) && attempt + 1 < maxAttempts) {
+        std::fprintf(stderr, "anisette server attempt failed; retrying with another server\n");
         continue;
       }
       write_error(err, errlen, detail);
@@ -647,9 +688,8 @@ extern "C" int xbuild_developer_create_certificate(const char *apple_id,
       sid.developer_free(developer);
       sid.apple_id_free(account);
       sid.anisette_free(anisette);
-      if (detail.find("503") != std::string::npos && attempt + 1 < maxAttempts) {
-        std::fprintf(stderr, "anisette server %s returned 503; retrying with another server\n",
-                     servers[attempt].empty() ? "(default)" : servers[attempt].c_str());
+      if (anisette_retryable_error(detail) && attempt + 1 < maxAttempts) {
+        std::fprintf(stderr, "anisette server attempt failed; retrying with another server\n");
         if (cert_pem) std::free(cert_pem);
         if (key_pem) std::free(key_pem);
         continue;
@@ -724,16 +764,15 @@ extern "C" int xbuild_developer_prepare_profile(const char *apple_id,
   }
   xbuild::SimpleIDeviceAPI &sid = xbuild::simpleidevice();
   auto servers = fetch_anisette_servers(sid);
-  const size_t maxAttempts = servers.size() < 5 ? servers.size() : 5;
+  const size_t maxAttempts = anisette_attempts(servers);
   for (size_t attempt = 0; attempt < maxAttempts; attempt++) {
     sid_anisette_t *anisette = nullptr;
     sid_apple_id_t *account = nullptr;
     std::string error;
-    if (!login_once(sid, apple_id, password, nullptr, servers[attempt].c_str(),
+    if (!login_once(sid, apple_id, password, nullptr, anisette_batch(servers, attempt),
                     &anisette, &account, error)) {
-      if (error.find("503") != std::string::npos && attempt + 1 < maxAttempts) {
-        std::fprintf(stderr, "anisette server %s returned 503; retrying with another server\n",
-                     servers[attempt].empty() ? "(default)" : servers[attempt].c_str());
+      if (anisette_retryable_error(error) && attempt + 1 < maxAttempts) {
+        std::fprintf(stderr, "anisette server attempt failed; retrying with another server\n");
         continue;
       }
       write_error(err, errlen, error);
@@ -753,9 +792,8 @@ extern "C" int xbuild_developer_prepare_profile(const char *apple_id,
       sid.developer_free(developer);
       sid.apple_id_free(account);
       sid.anisette_free(anisette);
-      if (detail.find("503") != std::string::npos && attempt + 1 < maxAttempts) {
-        std::fprintf(stderr, "anisette server %s returned 503; retrying with another server\n",
-                     servers[attempt].empty() ? "(default)" : servers[attempt].c_str());
+      if (anisette_retryable_error(detail) && attempt + 1 < maxAttempts) {
+        std::fprintf(stderr, "anisette server attempt failed; retrying with another server\n");
         continue;
       }
       write_error(err, errlen, detail);
@@ -770,9 +808,8 @@ extern "C" int xbuild_developer_prepare_profile(const char *apple_id,
       sid.developer_free(developer);
       sid.apple_id_free(account);
       sid.anisette_free(anisette);
-      if (detail.find("503") != std::string::npos && attempt + 1 < maxAttempts) {
-        std::fprintf(stderr, "anisette server %s returned 503; retrying with another server\n",
-                     servers[attempt].empty() ? "(default)" : servers[attempt].c_str());
+      if (anisette_retryable_error(detail) && attempt + 1 < maxAttempts) {
+        std::fprintf(stderr, "anisette server attempt failed; retrying with another server\n");
         continue;
       }
       write_error(err, errlen, detail);
@@ -789,9 +826,8 @@ extern "C" int xbuild_developer_prepare_profile(const char *apple_id,
       sid.developer_free(developer);
       sid.apple_id_free(account);
       sid.anisette_free(anisette);
-      if (detail.find("503") != std::string::npos && attempt + 1 < maxAttempts) {
-        std::fprintf(stderr, "anisette server %s returned 503; retrying with another server\n",
-                     servers[attempt].empty() ? "(default)" : servers[attempt].c_str());
+      if (anisette_retryable_error(detail) && attempt + 1 < maxAttempts) {
+        std::fprintf(stderr, "anisette server attempt failed; retrying with another server\n");
         if (profile) {
           if (sid.developer_free_string) sid.developer_free_string(profile);
           else std::free(profile);
