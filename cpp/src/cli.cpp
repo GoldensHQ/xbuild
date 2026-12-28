@@ -15,8 +15,10 @@
 #include <cctype>
 #include <cerrno>
 #include <chrono>
+#include <cstdarg>
 #include <cstdint>
 #include <cstdio>
+#include <ctime>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -33,6 +35,7 @@
 #else
 #include <fcntl.h>
 #include <sys/wait.h>
+#include <termios.h>
 #include <unistd.h>
 #endif
 
@@ -48,6 +51,35 @@ using Arguments = std::vector<std::string>;
 
 std::string text(const char* pointer) {
   return pointer ? std::string(pointer) : std::string();
+}
+
+void vlog(const char* format, ...) {
+  const char* toggle = std::getenv("XBUILD_VERBOSE");
+  if (toggle && *toggle &&
+      (std::strcmp(toggle, "0") == 0 || std::strcmp(toggle, "false") == 0 ||
+       std::strcmp(toggle, "no") == 0 || std::strcmp(toggle, "off") == 0)) {
+    return;
+  }
+  const auto now = std::chrono::system_clock::now();
+  const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                      now.time_since_epoch()) % 1000;
+  const std::time_t tt = std::chrono::system_clock::to_time_t(now);
+  std::tm tm_now{};
+#ifdef _WIN32
+  localtime_s(&tm_now, &tt);
+#else
+  localtime_r(&tt, &tm_now);
+#endif
+  char ts[32];
+  std::snprintf(ts, sizeof(ts), "%02d:%02d:%02d.%03d",
+                tm_now.tm_hour, tm_now.tm_min, tm_now.tm_sec, static_cast<int>(ms.count()));
+  char message[2048];
+  va_list args;
+  va_start(args, format);
+  std::vsnprintf(message, sizeof(message), format, args);
+  va_end(args);
+  std::fprintf(stderr, "[%s] %s\n", ts, message);
+  std::fflush(stderr);
 }
 
 const char* optional_c_str(const std::optional<std::string>& value) {
@@ -133,6 +165,21 @@ std::string read_line() {
 
 std::string prompt_line(const std::string& prompt) {
   std::cout << prompt << std::flush;
+#ifndef _WIN32
+  if (isatty(STDIN_FILENO)) {
+    struct termios old_term = {};
+    if (tcgetattr(STDIN_FILENO, &old_term) == 0) {
+      struct termios no_echo = old_term;
+      no_echo.c_lflag &= ~static_cast<tcflag_t>(ECHO);
+      if (tcsetattr(STDIN_FILENO, TCSAFLUSH, &no_echo) == 0) {
+        std::string line = read_line();
+        tcsetattr(STDIN_FILENO, TCSAFLUSH, &old_term);
+        std::cout << "\n";
+        return line;
+      }
+    }
+  }
+#endif
   return read_line();
 }
 
@@ -354,6 +401,8 @@ void usage() {
       "                                  Register a device with a team\n"
       "  developer certificate <email> <team> [--out-dir <dir>] [--machine-name <name>]\n"
       "                                  Create a free development certificate\n"
+      "  developer revoke <email> <team> <name|serial>\n"
+      "                                  Revoke a development certificate\n"
       "  developer profile <email> <team> <bundle-id> [--name <name>] [--out-dir <dir>]\n"
       "                                  Create an App ID and download its profile\n";
 }
@@ -480,6 +529,19 @@ std::optional<std::string> apple_id_password(const Arguments& args,
   return std::nullopt;
 }
 
+static bool reset_app_info_plist_bundle_id(const std::string& app_path,
+                                          const std::string& new_id) {
+  const std::string plist_path = app_path + "/Info.plist";
+  const std::string script =
+      "import plistlib,sys; p=sys.argv[1]; d=plistlib.load(open(p,'rb')); "
+      "d['CFBundleIdentifier']=sys.argv[2]; plistlib.dump(d, open(p,'wb'))";
+  std::string output;
+  ProcessResult result = run_process(
+      {"/usr/bin/env", "python3", "-c", script, plist_path, new_id},
+      std::nullopt, true, &output);
+  return result.started;
+}
+
 int sign_with_apple_id(const std::string& app_path, const Arguments& args) {
   const auto apple_id = option_value(args, "--apple-id");
   if (!apple_id) {
@@ -497,7 +559,19 @@ int sign_with_apple_id(const std::string& app_path, const Arguments& args) {
     std::cout << "missing --bundle-id\n";
     return 1;
   }
-  const std::string original_bundle_id = *bundle_id;
+  std::string original_bundle_id = *bundle_id;
+  if (team && starts_with(original_bundle_id, "XBUILD-" + *team + ".")) {
+    original_bundle_id.erase(0, ("XBUILD-" + *team + ".").size());
+  }
+  if (*bundle_id != original_bundle_id) {
+    if (!reset_app_info_plist_bundle_id(app_path, original_bundle_id)) {
+      std::cout << "sign: failed to reset Info.plist bundle id\n";
+      return 1;
+    }
+  }
+  vlog("sign: sign_with_apple_id enter apple_id=%s team=%s bundle=%s out_dir=%s refresh=%d",
+       apple_id->c_str(), team ? team->c_str() : "(unset)", original_bundle_id.c_str(),
+       out_dir.c_str(), refresh ? 1 : 0);
 
   // If we already have signing materials for a known team, skip Apple
   // network calls entirely.
@@ -518,17 +592,24 @@ int sign_with_apple_id(const std::string& app_path, const Arguments& args) {
     }
   }
 
+  vlog("sign: looking up password (has --password=%d, --keyring=%d, --password-stdin=%d)",
+       contains(args, "--password") ? 1 : 0, contains(args, "--keyring") ? 1 : 0,
+       contains(args, "--password-stdin") ? 1 : 0);
   const auto password = apple_id_password(args, *apple_id);
   if (!password) {
+    vlog("sign: no password resolved");
     std::cout << "missing password\n";
     return 1;
   }
+  vlog("sign: password resolved (len=%zu)", password->size());
   if (!team) {
     std::vector<char> error = make_buffer(1024);
+    vlog("sign: resolving team via xbuild_developer_list_teams_json...");
     char* json = xbuild_developer_list_teams_json(
         apple_id->c_str(), password->c_str(),
         option_value(args, "--state").value_or("").c_str(), error.data(),
         error.size());
+    vlog("sign: xbuild_developer_list_teams_json finished (%s)", json ? "ok" : "failed");
     if (!json) {
       std::cout << "sign failed: " << buffer_text(error) << "\n";
       return 1;
@@ -570,10 +651,12 @@ int sign_with_apple_id(const std::string& app_path, const Arguments& args) {
   } else {
     if (const auto udid = option_value(args, "--udid")) {
       std::vector<char> error = make_buffer(1024);
+      vlog("sign: step register_device (%s) on team %s", udid->c_str(), resolved_team.c_str());
       const int status = xbuild_developer_register_device(
           apple_id->c_str(), password->c_str(), resolved_team.c_str(),
           udid->c_str(), option_value(args, "--state").value_or("").c_str(),
           error.data(), error.size());
+      vlog("sign: step register_device finished status=%d", status);
       if (status != 0) {
         std::cout << "sign failed: " << buffer_text(error) << "\n";
         return status;
@@ -590,11 +673,13 @@ int sign_with_apple_id(const std::string& app_path, const Arguments& args) {
     std::vector<char> cert_buffer = make_buffer(4096);
     std::vector<char> key_buffer = make_buffer(4096);
     std::vector<char> error = make_buffer(1024);
+    vlog("sign: step create_certificate on team %s", resolved_team.c_str());
     const int status = xbuild_developer_create_certificate(
         apple_id->c_str(), password->c_str(), resolved_team.c_str(),
         optional_c_str(option_value(args, "--machine-name")), out_dir.c_str(),
         cert_buffer.data(), cert_buffer.size(), key_buffer.data(),
         key_buffer.size(), error.data(), error.size());
+    vlog("sign: step create_certificate finished status=%d", status);
     if (status != 0) {
       std::cout << "sign failed: " << buffer_text(error) << "\n";
       return status;
@@ -609,20 +694,25 @@ int sign_with_apple_id(const std::string& app_path, const Arguments& args) {
   } else {
     std::vector<char> profile_buffer = make_buffer(4096);
     std::vector<char> error = make_buffer(1024);
+    vlog("sign: step prepare_profile for %s", transformed_bundle_id.c_str());
     const int status = xbuild_developer_prepare_profile(
         apple_id->c_str(), password->c_str(), resolved_team.c_str(),
         transformed_bundle_id.c_str(),
         optional_c_str(option_value(args, "--name")), out_dir.c_str(),
         profile_buffer.data(), profile_buffer.size(), error.data(),
         error.size());
+    vlog("sign: step prepare_profile finished status=%d", status);
     if (status != 0) {
       std::cout << "sign failed: " << buffer_text(error) << "\n";
       return status;
     }
     profile_path = buffer_text(profile_buffer);
   }
-  return sign(app_path, {"--cert", cert_path, "--key", key_path, "--profile",
-                         profile_path, "--bundle-id", transformed_bundle_id});
+  vlog("sign: signing materials ready, running local sign on %s", app_path.c_str());
+  const int local_rc = sign(app_path, {"--cert", cert_path, "--key", key_path, "--profile",
+                                       profile_path, "--bundle-id", transformed_bundle_id});
+  vlog("sign: local sign finished rc=%d", local_rc);
+  return local_rc;
 }
 
 int sign(const std::string& app_path, const Arguments& args) {
@@ -1043,6 +1133,7 @@ with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
       std::optional<std::string> apple_id = environment_value("XBUILD_APPLE_ID");
       if (!apple_id) apple_id = settings_value("apple.id");
       if (apple_id) {
+        vlog("run: auto-enabling signing via apple.id=%s (keyring)", apple_id->c_str());
         signing_options.push_back("--apple-id");
         signing_options.push_back(*apple_id);
         signing_options.push_back("--keyring");
@@ -1103,6 +1194,7 @@ with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         std::cout << "missing --udid\n";
         return 1;
       }
+      vlog("run: build done; target device udid=%s; entering sign step", udid->c_str());
       if (contains(signing_options, "--p12") ||
           contains(signing_options, "--adhoc") ||
           contains(signing_options, "--apple-id")) {
@@ -1113,13 +1205,16 @@ with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
             options.push_back("--udid");
             options.push_back(*udid);
           }
+          vlog("run: calling sign_with_apple_id...");
           sign_status = sign_with_apple_id(resolved_app, options);
+          vlog("run: sign_with_apple_id returned %d", sign_status);
         } else {
           sign_status = sign(resolved_app, signing_options);
         }
         if (sign_status != 0) return sign_status;
       }
       std::vector<char> error = make_buffer(1024);
+      vlog("run: installing %s on device %s...", resolved_app.c_str(), udid->c_str());
       const int status = xbuild_device_install(
           udid->c_str(), resolved_app.c_str(), error.data(), error.size());
       if (status != 0) {
@@ -1321,6 +1416,33 @@ with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
       }
       std::cout << "certificate: " << buffer_text(cert_buffer) << "\n";
       std::cout << "private key: " << buffer_text(key_buffer) << "\n";
+      return 0;
+    }
+
+    if (sub == "revoke") {
+      if (args.size() < 3) {
+        usage();
+        return 1;
+      }
+      const std::string email = args[0];
+      const std::string team = args[1];
+      const std::string name_or_serial = args[2];
+      args.erase(args.begin(), args.begin() + 3);
+      const auto password = apple_id_password(args, email);
+      if (!password) {
+        std::cout << "missing password\n";
+        return 1;
+      }
+      const std::string state = option_value(args, "--state").value_or("");
+      std::vector<char> error = make_buffer(1024);
+      const int status = xbuild_developer_revoke_certificate(
+          email.c_str(), password->c_str(), team.c_str(),
+          name_or_serial.c_str(), state.c_str(), error.data(), error.size());
+      if (status != 0) {
+        std::cout << "developer failed: " << buffer_text(error) << "\n";
+        return status;
+      }
+      std::cout << "revoked " << name_or_serial << "\n";
       return 0;
     }
 

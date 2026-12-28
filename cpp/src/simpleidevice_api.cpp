@@ -2,6 +2,7 @@
 
 #include <cstdlib>
 #include <string>
+#include <vector>
 
 #if defined(__APPLE__) || defined(__linux__)
 #define XBUILD_DLOPEN 1
@@ -12,6 +13,12 @@ namespace xbuild {
 namespace {
 
 #ifdef XBUILD_DLOPEN
+#if defined(__APPLE__)
+const char *const kLibraryFile = "libimobiledevice-1.0.dylib";
+#else
+const char *const kLibraryFile = "libimobiledevice-1.0.so";
+#endif
+
 const char *const kLibraryNames[] = {
 #if defined(__APPLE__)
     "libimobiledevice-1.0.dylib",
@@ -23,6 +30,38 @@ const char *const kLibraryNames[] = {
     "libimobiledevice-1.0.so",
 #endif
 };
+
+// Returns the directory that contains the running xbuild executable.
+std::string executable_dir() {
+  Dl_info info{};
+  if (!dladdr(reinterpret_cast<void *>(&executable_dir), &info) ||
+      !info.dli_fname) {
+    return {};
+  }
+  std::string path(info.dli_fname);
+  const auto slash = path.find_last_of('/');
+  if (slash == std::string::npos) {
+    return {};
+  }
+  return path.substr(0, slash);
+}
+
+// Adds the vendored simpleidevice build, which is required for the sid_* API.
+// A stock libimobiledevice from the system does not export those symbols.
+void add_vendored_candidates(std::vector<std::string> &candidates) {
+  const std::string suffix =
+      std::string("/vendor/simpleidevice/src/.libs/") + kLibraryFile;
+  const std::string base = executable_dir();
+  if (!base.empty()) {
+    for (const char *relative : {"", "/..", "/../..", "/../../.."}) {
+      candidates.push_back(base + relative + suffix);
+    }
+  }
+  candidates.push_back(std::string(".") + suffix);
+#ifdef XBUILD_SOURCE_DIR
+  candidates.push_back(std::string(XBUILD_SOURCE_DIR) + suffix);
+#endif
+}
 
 template <typename T>
 T symbol(void *handle, const char *name) {
@@ -138,6 +177,12 @@ bool SimpleIDeviceAPI::load(const char *name) {
       symbol<decltype(developer_register_device)>(candidate, "sid_developer_register_device");
   resolved.developer_create_certificate =
       symbol<decltype(developer_create_certificate)>(candidate, "sid_developer_create_certificate");
+  resolved.developer_list_certificates =
+      symbol<decltype(developer_list_certificates)>(candidate,
+                                                    "sid_developer_list_certificates");
+  resolved.developer_revoke_certificate =
+      symbol<decltype(developer_revoke_certificate)>(candidate,
+                                                     "sid_developer_revoke_certificate");
   resolved.developer_ensure_app_id =
       symbol<decltype(developer_ensure_app_id)>(candidate, "sid_developer_ensure_app_id");
   resolved.developer_download_profile =
@@ -180,19 +225,100 @@ std::string SimpleIDeviceAPI::error() const {
   return "simpleidevice call failed";
 }
 
+#ifdef XBUILD_SIMPLEIDEVICE_STATIC
+namespace {
+
+SimpleIDeviceAPI *static_simpleidevice() {
+  static SimpleIDeviceAPI *api = [] {
+    SimpleIDeviceAPI *a = new SimpleIDeviceAPI();
+#define XBUILD_SID_BIND(field, symbol) \
+  a->field = reinterpret_cast<decltype(a->field)>(&symbol)
+    XBUILD_SID_BIND(version, sid_version);
+    XBUILD_SID_BIND(strerror, sid_strerror);
+    XBUILD_SID_BIND(last_error, sid_last_error);
+    XBUILD_SID_BIND(device_list_new, sid_device_list_new);
+    XBUILD_SID_BIND(device_list_free, sid_device_list_free);
+    XBUILD_SID_BIND(device_list_count, sid_device_list_count);
+    XBUILD_SID_BIND(device_list_get, sid_device_list_get);
+    XBUILD_SID_BIND(get_device_list, idevice_get_device_list);
+    XBUILD_SID_BIND(free_device_list, idevice_device_list_free);
+    XBUILD_SID_BIND(device_new, sid_device_new);
+    XBUILD_SID_BIND(device_free, sid_device_free);
+    XBUILD_SID_BIND(device_get_value, sid_device_get_value);
+    XBUILD_SID_BIND(device_new_rsd, sid_device_new_rsd);
+    XBUILD_SID_BIND(tunnel_create_core_device, sid_tunnel_create_core_device);
+    XBUILD_SID_BIND(tunnel_free, sid_tunnel_free);
+    XBUILD_SID_BIND(instproxy_new, sid_instproxy_new);
+    XBUILD_SID_BIND(instproxy_free, sid_instproxy_free);
+    XBUILD_SID_BIND(install_package, sid_instproxy_install_package);
+    XBUILD_SID_BIND(upgrade_package, sid_instproxy_upgrade_package);
+    XBUILD_SID_BIND(instproxy_get_path, sid_instproxy_get_path);
+    XBUILD_SID_BIND(instproxy_lookup, sid_instproxy_lookup);
+    XBUILD_SID_BIND(debugserver_new, sid_debugserver_new);
+    XBUILD_SID_BIND(debugserver_new_service, sid_debugserver_new_service);
+    XBUILD_SID_BIND(debugserver_free, sid_debugserver_free);
+    XBUILD_SID_BIND(debugserver_send_command, sid_debugserver_send_command);
+    XBUILD_SID_BIND(debugserver_set_argv, sid_debugserver_set_argv);
+    XBUILD_SID_BIND(debugserver_set_environment, sid_debugserver_set_environment);
+    XBUILD_SID_BIND(debugserver_set_ack_mode, sid_debugserver_set_ack_mode);
+    XBUILD_SID_BIND(free_string, sid_free);
+    XBUILD_SID_BIND(zsign_sign, sid_zsign_sign);
+    XBUILD_SID_BIND(anisette_new, sid_anisette_new);
+    XBUILD_SID_BIND(anisette_free, sid_anisette_free);
+    XBUILD_SID_BIND(anisette_set_state_path, sid_anisette_set_state_path);
+    XBUILD_SID_BIND(anisette_set_urls, sid_anisette_set_urls);
+    XBUILD_SID_BIND(anisette_get_client_info, sid_anisette_get_client_info);
+    XBUILD_SID_BIND(anisette_get_headers, sid_anisette_get_headers);
+    XBUILD_SID_BIND(anisette_fetch_servers, sid_anisette_fetch_servers);
+    XBUILD_SID_BIND(anisette_servers_free, sid_anisette_servers_free);
+    XBUILD_SID_BIND(apple_id_new, sid_apple_id_new);
+    XBUILD_SID_BIND(apple_id_free, sid_apple_id_free);
+    XBUILD_SID_BIND(apple_id_login, sid_apple_id_login);
+    XBUILD_SID_BIND(apple_id_get_app_token, sid_apple_id_get_app_token);
+    XBUILD_SID_BIND(apple_id_get_spd, sid_apple_id_get_spd);
+    XBUILD_SID_BIND(developer_new, sid_developer_new);
+    XBUILD_SID_BIND(developer_new_from_apple_id, sid_developer_new_from_apple_id);
+    XBUILD_SID_BIND(developer_free, sid_developer_free);
+    XBUILD_SID_BIND(developer_list_teams, sid_developer_list_teams);
+    XBUILD_SID_BIND(developer_register_device, sid_developer_register_device);
+    XBUILD_SID_BIND(developer_create_certificate, sid_developer_create_certificate);
+    XBUILD_SID_BIND(developer_list_certificates, sid_developer_list_certificates);
+    XBUILD_SID_BIND(developer_revoke_certificate, sid_developer_revoke_certificate);
+    XBUILD_SID_BIND(developer_ensure_app_id, sid_developer_ensure_app_id);
+    XBUILD_SID_BIND(developer_download_profile, sid_developer_download_profile);
+    XBUILD_SID_BIND(developer_free_string, sid_developer_free_string);
+    XBUILD_SID_BIND(keyring_available, sid_keyring_available);
+    XBUILD_SID_BIND(keyring_backend, sid_keyring_backend);
+    XBUILD_SID_BIND(keyring_set, sid_keyring_set);
+    XBUILD_SID_BIND(keyring_get, sid_keyring_get);
+    XBUILD_SID_BIND(keyring_free_string, sid_keyring_free_string);
+    XBUILD_SID_BIND(keyring_delete, sid_keyring_delete);
+#undef XBUILD_SID_BIND
+    return a;
+  }();
+  return api;
+}
+
+}  // namespace
+
+SimpleIDeviceAPI &simpleidevice() { return *static_simpleidevice(); }
+#else
 SimpleIDeviceAPI &simpleidevice() {
   // Heap allocated: the dlopen handle must outlive the process, a local static
   // destroyed at exit would close the library while other statics still use it.
   static SimpleIDeviceAPI *api = [] {
     SimpleIDeviceAPI *loaded = new SimpleIDeviceAPI();
 #ifdef XBUILD_DLOPEN
+    std::vector<std::string> candidates;
     if (const char *override = std::getenv("XBUILD_DEVICE_LIB")) {
-      if (loaded->load(override)) {
-        return loaded;
-      }
+      candidates.push_back(override);
     }
+    add_vendored_candidates(candidates);
     for (const char *name : kLibraryNames) {
-      if (loaded->load(name)) {
+      candidates.push_back(name);
+    }
+    for (const std::string &candidate : candidates) {
+      if (loaded->load(candidate.c_str())) {
         return loaded;
       }
     }
@@ -218,5 +344,6 @@ SimpleIDeviceAPI &simpleidevice() {
   }();
   return *api;
 }
+#endif
 
 }  // namespace xbuild

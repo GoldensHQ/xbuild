@@ -31,6 +31,12 @@ int xbuild_developer_create_certificate(const char *apple_id, const char *passwo
                                        size_t cert_cap, char *key_path,
                                        size_t key_cap, char *err, size_t errlen);
 
+int xbuild_developer_revoke_certificate(const char *apple_id, const char *password,
+                                       const char *team_id,
+                                       const char *name_or_serial,
+                                       const char *state_path, char *err,
+                                       size_t errlen);
+
 int xbuild_developer_prepare_profile(const char *apple_id, const char *password,
                                     const char *team_id, const char *bundle_id,
                                     const char *app_name, const char *out_dir,

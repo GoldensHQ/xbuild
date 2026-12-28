@@ -148,7 +148,10 @@ extern "C" int xbuild_device_launch(const char *udid, const char *bundle_id,
     }
   }
 
-  if (api.instproxy_new(handles.target, &handles.proxy) != 0 || !handles.proxy) {
+  // installation_proxy lookup over the iOS 17+ RSD tunnel returns an incomplete
+  // list and fails to resolve bundle ids; classic lockdownd works on all iOS
+  // versions. Only debugserver needs the RSD tunnel below.
+  if (api.instproxy_new(handles.classic, &handles.proxy) != 0 || !handles.proxy) {
     write_error(err, errlen, api.error());
     goto done;
   }

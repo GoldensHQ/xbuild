@@ -4,6 +4,21 @@
 #include <cstddef>
 #include <string>
 
+#ifdef XBUILD_SIMPLEIDEVICE_STATIC
+#include <simpleidevice/apple_id.h>
+#include <simpleidevice/common.h>
+#include <simpleidevice/debugserver.h>
+#include <simpleidevice/developer.h>
+#include <simpleidevice/device.h>
+#include <simpleidevice/installation_proxy.h>
+#include <simpleidevice/keyring.h>
+#include <simpleidevice/tunnel.h>
+#include <simpleidevice/zsign.h>
+
+extern "C" {
+#include <libimobiledevice/libimobiledevice.h>
+}
+#else
 #include <plist/plist.h>
 
 #include "../../vendor/simpleidevice/include/simpleidevice/common.h"
@@ -34,6 +49,7 @@ struct sid_zsign_options {
   int sha256_only;
   int legacy_sha1;
 };
+#endif
 
 using sid_log_cb = void (*)(int level, const char *message, void *user);
 
@@ -112,6 +128,9 @@ class SimpleIDeviceAPI {
                                   const char *, const char *) = nullptr;
   int (*developer_create_certificate)(sid_developer *, const char *, const char *,
                                      char **, char **) = nullptr;
+  int (*developer_list_certificates)(sid_developer *, const char *, plist_t *) = nullptr;
+  int (*developer_revoke_certificate)(sid_developer *, const char *,
+                                      const char *) = nullptr;
   int (*developer_ensure_app_id)(sid_developer *, const char *, const char *,
                                  const char *, char **) = nullptr;
   int (*developer_download_profile)(sid_developer *, const char *, const char *,
