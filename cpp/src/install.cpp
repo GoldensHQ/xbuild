@@ -40,8 +40,8 @@ extern "C" int xbuild_device_install(const char *udid, const char *app_path,
   if (!api.device_new || !api.device_free || !api.instproxy_new ||
       !api.instproxy_free || !api.install_package || !api.upgrade_package) {
     write_error(err, errlen,
-                "simpleidevice not found: install libimobiledevice-1.0 from "
-                "simpleidevice, or point XBUILD_DEVICE_LIB at its dylib");
+                "simpleidevice not found: install libsimpleidevice-1.0 from "
+                "simpleidevice, or point XBUILD_DEVICE_LIB at the library");
     return -1;
   }
 

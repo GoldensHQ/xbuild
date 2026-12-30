@@ -108,8 +108,8 @@ extern "C" int xbuild_device_launch(const char *udid, const char *bundle_id,
       !(api.debugserver_new_service || api.debugserver_new)) {
     write_error(err, errlen,
                 "simpleidevice not found or too old: build and install "
-                "libimobiledevice-1.0 from simpleidevice, or point "
-                "XBUILD_DEVICE_LIB at its dylib");
+                "libsimpleidevice-1.0 from simpleidevice, or point "
+                "XBUILD_DEVICE_LIB at the library");
     return -1;
   }
 

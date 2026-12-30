@@ -260,9 +260,10 @@ KeePassXC) on Linux, and Credential Manager on Windows. `xbuild doctor`
 reports the active backend; when simpleidevice has no keyring backend in its
 build, the secret commands fail with a diagnostic.
 
-Device services are loaded at run time from `libimobiledevice-1.0` built by
-simpleidevice. Override the lookup with `XBUILD_DEVICE_LIB` pointing at the
-library; xbuild also checks the usual Homebrew/MacPorts locations and
+Device services are loaded at run time from `libsimpleidevice-1.0` built by
+simpleidevice (older simpleidevice builds used the `libimobiledevice-1.0`
+name). Override the lookup with `XBUILD_DEVICE_LIB` pointing at the library;
+xbuild also checks the usual Homebrew/MacPorts locations and
 `~/simpleidevice/build/src/.libs`.
 
 ## Build

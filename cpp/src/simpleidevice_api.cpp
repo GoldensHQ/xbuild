@@ -13,21 +13,39 @@ namespace xbuild {
 namespace {
 
 #ifdef XBUILD_DLOPEN
+// Newer simpleidevice versions ship libsimpleidevice-1.0. Keep the historical
+// libimobiledevice-1.0 names as well for older checkouts and installations.
+const char *const kVendoredLibraryFiles[] = {
 #if defined(__APPLE__)
-const char *const kLibraryFile = "libimobiledevice-1.0.dylib";
+    "libsimpleidevice-1.0.dylib",
+    "libimobiledevice-1.0.dylib",
 #else
-const char *const kLibraryFile = "libimobiledevice-1.0.so";
+    "libsimpleidevice-1.0.so.6",
+    "libsimpleidevice-1.0.so",
+    "libimobiledevice-1.0.so.0",
+    "libimobiledevice-1.0.so",
 #endif
+};
 
 const char *const kLibraryNames[] = {
 #if defined(__APPLE__)
+    "libsimpleidevice-1.0.dylib",
+    "/usr/local/lib/libsimpleidevice-1.0.dylib",
+    "/opt/homebrew/lib/libsimpleidevice-1.0.dylib",
+    "/opt/local/lib/libsimpleidevice-1.0.dylib",
     "libimobiledevice-1.0.dylib",
     "/usr/local/lib/libimobiledevice-1.0.dylib",
     "/opt/homebrew/lib/libimobiledevice-1.0.dylib",
     "/opt/local/lib/libimobiledevice-1.0.dylib",
 #else
+    "libsimpleidevice-1.0.so.6",
+    "libsimpleidevice-1.0.so",
+    "/usr/local/lib/libsimpleidevice-1.0.so.6",
+    "/usr/local/lib/libsimpleidevice-1.0.so",
     "libimobiledevice-1.0.so.0",
     "libimobiledevice-1.0.so",
+    "/usr/local/lib/libimobiledevice-1.0.so.0",
+    "/usr/local/lib/libimobiledevice-1.0.so",
 #endif
 };
 
@@ -49,17 +67,22 @@ std::string executable_dir() {
 // Adds the vendored simpleidevice build, which is required for the sid_* API.
 // A stock libimobiledevice from the system does not export those symbols.
 void add_vendored_candidates(std::vector<std::string> &candidates) {
-  const std::string suffix =
-      std::string("/vendor/simpleidevice/src/.libs/") + kLibraryFile;
+  const std::string directory = "/vendor/simpleidevice/src/.libs/";
   const std::string base = executable_dir();
   if (!base.empty()) {
     for (const char *relative : {"", "/..", "/../..", "/../../.."}) {
-      candidates.push_back(base + relative + suffix);
+      for (const char *file : kVendoredLibraryFiles) {
+        candidates.push_back(base + relative + directory + file);
+      }
     }
   }
-  candidates.push_back(std::string(".") + suffix);
+  for (const char *file : kVendoredLibraryFiles) {
+    candidates.push_back(std::string(".") + directory + file);
+  }
 #ifdef XBUILD_SOURCE_DIR
-  candidates.push_back(std::string(XBUILD_SOURCE_DIR) + suffix);
+  for (const char *file : kVendoredLibraryFiles) {
+    candidates.push_back(std::string(XBUILD_SOURCE_DIR) + directory + file);
+  }
 #endif
 }
 
@@ -323,20 +346,22 @@ SimpleIDeviceAPI &simpleidevice() {
       }
     }
     if (const char *home = std::getenv("HOME")) {
-      const char *relativePaths[] = {
-#if defined(__APPLE__)
-        "/simpleidevice/build/src/.libs/libimobiledevice-1.0.dylib",
-        "/projects/simpleidevice/src/.libs/libimobiledevice-1.0.dylib",
-        "/projects/simpleidevice/build/src/.libs/libimobiledevice-1.0.dylib"
-#else
-        "/simpleidevice/build/src/.libs/libimobiledevice-1.0.so",
-        "/projects/simpleidevice/src/.libs/libimobiledevice-1.0.so",
-        "/projects/simpleidevice/build/src/.libs/libimobiledevice-1.0.so"
-#endif
+      const char *relativeDirectories[] = {
+        "/simpleidevice/build/src/.libs",
+        "/projects/simpleidevice/src/.libs",
+        "/projects/simpleidevice/build/src/.libs"
       };
-      for (const char *relative : relativePaths) {
-        std::string local = std::string(home) + relative;
-        if (loaded->load(local.c_str())) break;
+      bool loaded_from_home = false;
+      for (const char *directory : relativeDirectories) {
+        for (const char *file : kVendoredLibraryFiles) {
+          std::string local =
+              std::string(home) + directory + "/" + file;
+          if (loaded->load(local.c_str())) {
+            loaded_from_home = true;
+            break;
+          }
+        }
+        if (loaded_from_home) break;
       }
     }
 #endif

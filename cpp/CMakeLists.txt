@@ -28,20 +28,40 @@ option(XBUILD_STATIC_SIMPLEIDEVICE
 set(_xbuild_sid_static FALSE)
 if(XBUILD_STATIC_SIMPLEIDEVICE AND UNIX)
   set(_sid_root "${CMAKE_CURRENT_SOURCE_DIR}/../vendor/simpleidevice")
-  set(_sid_archives
-    "${_sid_root}/src/.libs/libimobiledevice-1.0.a"
+
+  # Newer simpleidevice releases build libsimpleidevice-1.0; older checkouts
+  # still produced the historical libimobiledevice-1.0 archive.
+  set(_sid_main_candidates
+    "${_sid_root}/src/.libs/libsimpleidevice-1.0.a"
+    "${_sid_root}/src/.libs/libimobiledevice-1.0.a")
+  set(_sid_main_archive "")
+  foreach(_candidate IN LISTS _sid_main_candidates)
+    if(EXISTS "${_candidate}")
+      set(_sid_main_archive "${_candidate}")
+      break()
+    endif()
+  endforeach()
+
+  set(_sid_component_archives
     "${_sid_root}/common/.libs/libinternalcommon.a"
     "${_sid_root}/3rd_party/.libs/libzsign.a"
     "${_sid_root}/3rd_party/ed25519/.libs/libed25519.a"
     "${_sid_root}/3rd_party/libsrp6a-sha512/.libs/libsrp6a-sha512.a")
+
   set(_sid_archives_present TRUE)
-  foreach(_archive IN LISTS _sid_archives)
+  if(NOT _sid_main_archive)
+    message(STATUS "simpleidevice static archive missing: ${_sid_root}/src/.libs/libsimpleidevice-1.0.a")
+    set(_sid_archives_present FALSE)
+  endif()
+  foreach(_archive IN LISTS _sid_component_archives)
     if(NOT EXISTS "${_archive}")
       message(STATUS "simpleidevice static archive missing: ${_archive}")
       set(_sid_archives_present FALSE)
     endif()
   endforeach()
+
   if(_sid_archives_present)
+    set(_sid_archives "${_sid_main_archive}" ${_sid_component_archives})
     set(_xbuild_sid_static TRUE)
     target_compile_definitions(xbuild_core PRIVATE
       XBUILD_SIMPLEIDEVICE_STATIC SIMPLEIDEVICE_STATIC LIBIMOBILEDEVICE_STATIC)
