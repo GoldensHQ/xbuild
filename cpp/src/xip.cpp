@@ -671,10 +671,20 @@ bool extract_xip(const fs::path& archive, const fs::path& destination,
       }
       apply_mtime(target, static_cast<int64_t>(mtime), true);
     } else if (type == 0100000) {
+      // Apple's XIP cpio deduplicates hard-linked files: only the first entry
+      // with a given (dev, inode) carries the data. Later entries repeat the
+      // file size but hold the placeholder prefix "NULLcanary" followed by
+      // zeros, and must become hard links to the first entry.
+      unsigned char prefix[10] = {};
+      size_t prefix_length = static_cast<size_t>(std::min<uint64_t>(filesize, sizeof(prefix)));
+      if (prefix_length > 0 && !read_exact(prefix, prefix_length)) return false;
+      bool canary = prefix_length == sizeof(prefix) &&
+                    std::memcmp(prefix, "NULLcanary", sizeof(prefix)) == 0;
       bool linked = false;
-      if (nlink > 1 && filesize == 0) {
+      if (nlink > 1 && (filesize == 0 || canary)) {
         auto existing = hardlinks.find(key);
         if (existing != hardlinks.end()) {
+          if (canary && !skip_exact(filesize - prefix_length)) return false;
           if (!ensure_parent(target) || !remove_existing(target)) return false;
           std::error_code link_error;
           fs::create_hard_link(existing->second, target, link_error);
@@ -689,11 +699,18 @@ bool extract_xip(const fs::path& archive, const fs::path& destination,
         if (!ensure_parent(target) || !remove_existing(target)) return false;
         std::ofstream out(target, std::ios::binary | std::ios::trunc);
         if (!out) {
-          error = "cannot create file " + target.string();
+          error = "cannot create file " + target.string() + ": " + std::strerror(errno);
           return false;
         }
+        if (prefix_length > 0) {
+          out.write(reinterpret_cast<const char*>(prefix), prefix_length);
+          if (!out) {
+            error = "cannot write file " + target.string() + ": " + std::strerror(errno);
+            return false;
+          }
+        }
         unsigned char buffer[65536];
-        uint64_t remaining = filesize;
+        uint64_t remaining = filesize - prefix_length;
         while (remaining > 0) {
           size_t chunk = static_cast<size_t>(std::min<uint64_t>(remaining, sizeof(buffer)));
           int64_t got = reader.read(buffer, chunk, error);
@@ -704,14 +721,14 @@ bool extract_xip(const fs::path& archive, const fs::path& destination,
           }
           out.write(reinterpret_cast<const char*>(buffer), got);
           if (!out) {
-            error = "cannot write file " + target.string();
+            error = "cannot write file " + target.string() + ": " + std::strerror(errno);
             return false;
           }
           remaining -= static_cast<uint64_t>(got);
         }
         out.close();
         if (!out) {
-          error = "cannot write file " + target.string();
+          error = "cannot write file " + target.string() + ": " + std::strerror(errno);
           return false;
         }
         if (nlink > 1) hardlinks[key] = target;

@@ -405,6 +405,12 @@ std::string find_ld64() {
   }
   std::string bundle = darwin_sdk_bundle();
   if (!bundle.empty()) candidates.push_back(bundle + "/toolset/bin/ld64.lld");
+  // Locations used by scripts/prepare-xbuild.sh when no Darwin SDK bundle is
+  // present (user-local install).
+  if (const char* home = std::getenv("HOME")) {
+    candidates.push_back(std::string(home) + "/.local/bin/ld64.lld");
+    candidates.push_back(std::string(home) + "/.local/share/xbuild/bin/ld64.lld");
+  }
   candidates.push_back("/usr/bin/ld64.lld");
   candidates.push_back("/usr/local/bin/ld64.lld");
   std::string best;

@@ -432,7 +432,10 @@ extern "C" char* xbuild_sdk_extract_json(const char* archive, char* err, size_t 
 
   fs::path sdkDir = xbuild::settings_sdk_dir();
   fs::create_directories(sdkDir, ec);
-  fs::path work = fs::temp_directory_path() / ("xbuild-sdk-" + std::to_string(::getpid()));
+  // Extract inside the SDK directory, not /tmp: a full Xcode XIP is larger than
+  // the usual tmpfs, and keeping work on the destination filesystem also turns
+  // the final install into a rename instead of a copy.
+  fs::path work = sdkDir / (".xbuild-sdk-extract-" + std::to_string(::getpid()));
   fs::remove_all(work, ec);
   fs::create_directories(work, ec);
 
