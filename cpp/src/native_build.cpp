@@ -720,7 +720,9 @@ int build_target(Project& p, Target& t, const std::string& configuration,
     fs::path swiftObj = objdir / "SwiftModule.o";
     std::string cmd = quote(swiftc) + " -target " + quote(triple) + " -sdk " + quote(sdk) +
                       " -module-name " + quote(t.module) + " -swift-version 5 -g" +
-                      " -whole-module-optimization -c";
+                      " -whole-module-optimization -c" +
+                      " -interface-compiler-version 6.4.4" +
+                      " -I " + quote(sdk + "/usr/lib/swift/shims");
 #if !defined(__APPLE__)
     cmd += " -use-ld=lld";
     {

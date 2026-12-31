@@ -423,6 +423,8 @@ bool build_swift_packages(const Target& target, const Project& project,
     std::string base = quote(find_tool("swiftc")) + " -target " + quote(triple) +
                        " -sdk " + quote(sdk);
     if (!resourceDir.empty()) base += " -resource-dir " + quote(resourceDir);
+    base += " -interface-compiler-version 6.4.4";
+    base += " -I " + quote(sdk + "/usr/lib/swift/shims");
     base += " -parse-as-library -swift-version 5 -module-name " + quote(entry.name) +
             " -package-name " + quote("xbuild-packages") +
             " -I " + quote(mods.string());
