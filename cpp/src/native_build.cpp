@@ -524,6 +524,34 @@ std::string find_tool(const std::string& name) {
   return name;
 }
 
+// The Clang importer resolves builtin headers (stddef.h, stdarg.h, ...) from
+// the Clang resource directory. xtool's Swift SDK bundle ships the Darwin
+// Swift stdlib and Clang runtime libraries, but not Clang's include/ tree, so
+// pointing swiftc at its resource dir makes the importer fall back to the
+// SDK's own headers (whose recursive include order breaks _types.h). Use the
+// host Clang toolchain's resource dir for those builtin headers instead.
+std::string host_clang_resource_dir() {
+  static bool cached = false;
+  static std::string result;
+  if (cached) return result;
+  cached = true;
+  std::string clang = find_tool("clang");
+  if (clang.empty()) return result;
+  FILE* pipe = popen((quote(clang) + " --print-resource-dir 2>/dev/null").c_str(), "r");
+  if (!pipe) return result;
+  std::string output;
+  char buffer[1024];
+  while (fgets(buffer, sizeof(buffer), pipe)) output += buffer;
+  if (pclose(pipe) != 0) return result;
+  while (!output.empty() &&
+         (output.back() == '\n' || output.back() == '\r' || output.back() == ' '))
+    output.pop_back();
+  if (output.empty()) return result;
+  std::error_code ec;
+  if (fs::exists(fs::path(output) / "include" / "stddef.h", ec)) result = output;
+  return result;
+}
+
 std::string module_name(const std::string& product) {
   std::string out;
   for (char c : product) {
@@ -679,6 +707,9 @@ int build_target(Project& p, Target& t, const std::string& configuration,
   std::string triple = "arm64-apple-ios" + deployment;
   std::string clang = find_tool("clang");
   std::string swiftc = find_tool("swiftc");
+  std::string swiftResourceDir = swift_resource_dir();
+  fs::path swiftModuleCache = intermediates / "SwiftModuleCache";
+  fs::create_directories(swiftModuleCache);
 
   std::vector<std::string> headers = resolve_paths(values(t.settings, "HEADER_SEARCH_PATHS", t.builtins), p.dir);
   std::vector<std::string> libraryPaths = resolve_paths(values(t.settings, "LIBRARY_SEARCH_PATHS", t.builtins), p.dir);
@@ -731,15 +762,15 @@ int build_target(Project& p, Target& t, const std::string& configuration,
                       " -Xfrontend -interface-compiler-version -Xfrontend 6.4.4" +
                       " -Xfrontend -enable-cross-import-overlays" +
                       " -I " + quote(sdk + "/usr/lib/swift/shims") +
+                      " -module-cache-path " + quote(swiftModuleCache.string()) +
                       " -external-plugin-path " + quote(std::string(getenv("HOME") ? getenv("HOME") : "") + "/.local/share/xbuild/oam-plugins") + "#" + quote(std::string(getenv("HOME") ? getenv("HOME") : "") + "/.local/share/xbuild/oam-plugins/OpenAppleMacrosServer");
 #if !defined(__APPLE__)
     cmd += " -use-ld=lld";
-    {
-      std::string bundle = darwin_sdk_bundle();
-      if (!bundle.empty()) {
-        fs::path rd = fs::path(bundle) / "Developer" / "Toolchains" / "XcodeDefault.xctoolchain" / "usr" / "lib" / "swift";
-        if (fs::exists(rd)) cmd += " -resource-dir " + quote(rd.string());
-      }
+    if (!swiftResourceDir.empty()) {
+      cmd += " -resource-dir " + quote(swiftResourceDir);
+      std::string clangResourceDir = host_clang_resource_dir();
+      if (!clangResourceDir.empty())
+        cmd += " -Xcc -resource-dir -Xcc " + quote(clangResourceDir);
     }
 #endif
     bool hasMainFile = false;
@@ -787,6 +818,7 @@ int build_target(Project& p, Target& t, const std::string& configuration,
   bool isStaticLibrary = t.productType.find("library.static") != std::string::npos;
   std::string link = quote(swiftc) + " -target " + quote(triple) + " -sdk " + quote(sdk);
 #if !defined(__APPLE__)
+  if (!swiftResourceDir.empty()) link += " -resource-dir " + quote(swiftResourceDir);
   std::string linker = find_ld64();
   if (!linker.empty()) {
     // With an explicit linker path the driver does not pass the Mach-O target

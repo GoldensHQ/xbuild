@@ -303,7 +303,10 @@ bool build_swift_packages(const Target& target, const Project& project,
 
   fs::path mods = intermediates / "SwiftPackages" / (configuration == "Release" ? "release" : "debug");
   fs::create_directories(mods);
+  fs::path moduleCache = intermediates / "SwiftModuleCache";
+  fs::create_directories(moduleCache);
   std::string resourceDir = swift_resource_dir();
+  std::string clangResourceDir = host_clang_resource_dir();
 
   std::set<std::string> built;
   std::vector<fs::path> includeHeaders;
@@ -422,7 +425,12 @@ bool build_swift_packages(const Target& target, const Project& project,
     // have.
     std::string base = quote(find_tool("swiftc")) + " -target " + quote(triple) +
                        " -sdk " + quote(sdk);
-    if (!resourceDir.empty()) base += " -resource-dir " + quote(resourceDir);
+    if (!resourceDir.empty()) {
+      base += " -resource-dir " + quote(resourceDir);
+      if (!clangResourceDir.empty())
+        base += " -Xcc -resource-dir -Xcc " + quote(clangResourceDir);
+    }
+    base += " -module-cache-path " + quote(moduleCache.string());
     base += " -Xfrontend -interface-compiler-version -Xfrontend 6.4.4";
     base += " -Xfrontend -enable-cross-import-overlays";
     base += " -I " + quote(sdk + "/usr/lib/swift/shims");
