@@ -388,6 +388,13 @@ std::string darwin_sdk_bundle() {
 // (xtool's swift-sdk directory) when one is installed.
 std::string swift_resource_dir() {
   std::string bundle = darwin_sdk_bundle();
+  if (bundle.empty()) {
+    // Common xtool location.
+    if (const char* home = std::getenv("HOME")) {
+      fs::path fallback = fs::path(home) / ".swiftpm" / "swift-sdks" / "darwin.xtoolsdk";
+      if (fs::exists(fallback / "swift-sdk.json")) bundle = fallback.string();
+    }
+  }
   if (bundle.empty()) return std::string();
   fs::path rd = fs::path(bundle) / "Developer" / "Toolchains" /
                 "XcodeDefault.xctoolchain" / "usr" / "lib" / "swift";
@@ -721,8 +728,10 @@ int build_target(Project& p, Target& t, const std::string& configuration,
     std::string cmd = quote(swiftc) + " -target " + quote(triple) + " -sdk " + quote(sdk) +
                       " -module-name " + quote(t.module) + " -swift-version 5 -g" +
                       " -whole-module-optimization -c" +
-                      " -interface-compiler-version 6.4.4" +
-                      " -I " + quote(sdk + "/usr/lib/swift/shims");
+                      " -Xfrontend -interface-compiler-version -Xfrontend 6.4.4" +
+                      " -Xfrontend -enable-cross-import-overlays" +
+                      " -I " + quote(sdk + "/usr/lib/swift/shims") +
+                      " -external-plugin-path " + quote(std::string(getenv("HOME") ? getenv("HOME") : "") + "/.local/share/xbuild/oam-plugins") + "#" + quote(std::string(getenv("HOME") ? getenv("HOME") : "") + "/.local/share/xbuild/oam-plugins/OpenAppleMacrosServer");
 #if !defined(__APPLE__)
     cmd += " -use-ld=lld";
     {
